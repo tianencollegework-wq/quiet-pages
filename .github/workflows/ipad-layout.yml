@@ -1,0 +1,94 @@
+name: iPad layout screenshot
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/app.dart'
+      - 'integration_test/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/ipad-layout.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Boot an iPad simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available | grep -i 'iPad' | head -1 | grep -oE '[0-9A-F-]{36}' | head -1)
+          if [ -z "$UDID" ]; then
+            echo "No iPad simulator found"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Using iPad simulator $UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          open -a Simulator || true
+
+      - name: Run the app shell and capture a screenshot
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -uo pipefail
+          flutter test integration_test/ipad_layout_test.dart -d "$UDID" --reporter expanded > ipad-test.log 2>&1 &
+          TEST_PID=$!
+
+          # The first run builds and installs the app. Wait for the test to start,
+          # then give the shell a moment to paint before taking the screenshot.
+          for i in $(seq 1 90); do
+            if grep -q 'iPad shell renders' ipad-test.log 2>/dev/null; then
+              echo "Test is running"
+              break
+            fi
+            if xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -qi 'qingjiaowei'; then
+              echo "App is running"
+              break
+            fi
+            if ! kill -0 "$TEST_PID" 2>/dev/null; then
+              echo "Test exited before it started"
+              break
+            fi
+            sleep 5
+          done
+          sleep 10
+          xcrun simctl io "$UDID" screenshot ipad-shell.png || true
+
+          TEST_STATUS=0
+          wait "$TEST_PID" || TEST_STATUS=$?
+          cat ipad-test.log
+          exit "$TEST_STATUS"
+
+      - name: Upload iPad screenshot and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-shell-screenshot
+          path: |
+            ipad-shell.png
+            ipad-test.log
+          if-no-files-found: warn

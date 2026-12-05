@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -604,14 +605,37 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             // 断网时像微信那样在顶部提示，缓存内容照常看
             const OfflineBanner(),
             Expanded(
-              child: IndexedStack(
-                index: _index,
-                children: <Widget>[
-                  HomePage(active: _index == 0),
-                  const ContentPage(),
-                  const GroupsPage(),
-                  const BiblePage(),
-                ],
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  // iPad / 大屏：限制阅读宽度并居中；手机宽度本来就更窄，不受影响。
+                  final double width = math.min(
+                    constraints.maxWidth,
+                    840.0,
+                  );
+                  return MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      size: Size(
+                        width,
+                        MediaQuery.sizeOf(context).height,
+                      ),
+                    ),
+                    child: Center(
+                      child: SizedBox(
+                        width: width,
+                        height: constraints.maxHeight,
+                        child: IndexedStack(
+                          index: _index,
+                          children: <Widget>[
+                            HomePage(active: _index == 0),
+                            const ContentPage(),
+                            const GroupsPage(),
+                            const BiblePage(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
