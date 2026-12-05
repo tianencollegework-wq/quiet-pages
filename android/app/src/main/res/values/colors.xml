@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 和 App 浅色背景一致，避免浅色模式下先闪一下黑 -->
+    <color name="splash_background">#F4F6F1</color>
+</resources>

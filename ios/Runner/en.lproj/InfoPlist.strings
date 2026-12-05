@@ -1,0 +1,6 @@
+/* App name shown under the icon on the home screen. */
+"CFBundleDisplayName" = "QJW";
+
+/* Permission prompts in English. */
+"NSCameraUsageDescription" = "Scan a group QR code from an admin to join the group.";
+"NSPhotoLibraryUsageDescription" = "Pick a group QR code from your photo library to join the group.";

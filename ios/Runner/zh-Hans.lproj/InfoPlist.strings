@@ -1,0 +1,6 @@
+/* 桌面图标下的 App 名称。 */
+"CFBundleDisplayName" = "青椒味";
+
+/* 权限说明。 */
+"NSCameraUsageDescription" = "用相机扫描管理员生成的小组二维码，加入小组。";
+"NSPhotoLibraryUsageDescription" = "从相册选一张小组二维码图片，用来加入小组。";

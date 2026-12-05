@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 深色底，和 App 背景一致 -->
+    <item android:drawable="@color/splash_background" />
+
+    <!-- 居中的品牌 Logo（各密度分别出图，不会被拉糊） -->
+    <item>
+        <bitmap
+            android:gravity="center"
+            android:src="@drawable/launch_logo" />
+    </item>
+</layer-list>
