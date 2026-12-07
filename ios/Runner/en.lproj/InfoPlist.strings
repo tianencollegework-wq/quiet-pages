@@ -2,5 +2,9 @@
 "CFBundleDisplayName" = "QJW";
 
 /* Permission prompts in English. */
-"NSCameraUsageDescription" = "Scan a group QR code from an admin to join the group.";
+"NSCameraUsageDescription" = "Scan a group or check-in QR code, or take task photos in City Hide & Seek.";
 "NSPhotoLibraryUsageDescription" = "Pick a group QR code from your photo library to join the group.";
+"NSCalendarsUsageDescription" = "Add group events to your calendar and get a reminder.";
+"NSCalendarsFullAccessUsageDescription" = "Add group events to your calendar and get a reminder.";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "Add group events to your calendar and get a reminder.";
+"NSLocationWhenInUseUsageDescription" = "City Hide & Seek uses your location to show your live position to other players in the same room. Sharing stops when you leave the room.";

@@ -816,6 +816,21 @@ class GroupProfile {
       contactWechat == null;
 }
 
+/// 后台的性别/称谓存的是 brother / sister 这种英文枚举，页面上只显示中文。
+String genderLabel(String? value) {
+  final String text = value?.trim() ?? '';
+  if (text.isEmpty) return '';
+  switch (text.toLowerCase()) {
+    case 'brother':
+    case 'male':
+      return tr('弟兄');
+    case 'sister':
+    case 'female':
+      return tr('姊妹');
+  }
+  return text;
+}
+
 /// 讲员。列表只带姓名/身份/领域/照片，详情才带简介、课程、背景和单集。
 class SpeakerInfo {
   const SpeakerInfo({
@@ -2061,6 +2076,44 @@ class GameActiveInfo {
   final bool alreadyJoined;
   final bool joinable;
   final int maxPlayers;
+}
+
+/// 课堂页轮询到的「城市捉迷藏」房间。主持人没开房时 active 为 false。
+class HideActiveInfo {
+  const HideActiveInfo({
+    this.active = false,
+    this.code = '',
+    this.title = '城市捉迷藏',
+    this.mode = 'out',
+    this.playerCount = 0,
+    this.endsAt = 0,
+    this.joinable = false,
+    this.alreadyJoined = false,
+  });
+
+  factory HideActiveInfo.fromJson(Map<String, dynamic> json) => HideActiveInfo(
+    active: json['active'] == true,
+    code: _text(json['code']) ?? '',
+    title: _text(json['title']) ?? '城市捉迷藏',
+    mode: _text(json['mode']) ?? 'out',
+    playerCount: _int(json['playerCount']),
+    endsAt: _int(json['endsAt']),
+    joinable: json['joinable'] == true,
+    alreadyJoined: json['alreadyJoined'] == true,
+  );
+
+  final bool active;
+  final String code;
+  final String title;
+
+  /// out = 被抓后出局观战，convert = 被抓后变成抓捕者。
+  final String mode;
+  final int playerCount;
+  final int endsAt;
+  final bool joinable;
+  final bool alreadyJoined;
+
+  bool get convert => mode == 'convert';
 }
 
 /// WebSocket joined 里下发的房间信息。

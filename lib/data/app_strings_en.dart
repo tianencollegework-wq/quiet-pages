@@ -551,6 +551,7 @@ const Map<String, String> appStringsEn = <String, String>{
   '状态：活动已取消': 'Status: cancelled',
   '状态：活动已延期': 'Status: postponed',
   '分享面板用不了，活动信息已复制': 'Sharing is unavailable. Event details copied.',
+  '分享面板用不了，链接已复制': 'Sharing is unavailable. Link copied.',
   '分享面板暂时打不开，请再试一次': 'Sharing is unavailable. Try again.',
   '这场活动还没有确定时间': 'This event does not have a time yet.',
   '日历文件分享不了，请再试一次': 'Could not share the calendar file. Try again.',

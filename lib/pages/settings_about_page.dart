@@ -123,31 +123,33 @@ class _SettingsAboutPageState extends State<SettingsAboutPage> {
                 ),
               ),
             ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-              leading: Icon(
-                Icons.system_update_alt,
-                color: context.colors.accent,
+            // 版本更新只走 Android 发布页；iOS 由 App Store 更新，不显示外部下载入口。
+            if (defaultTargetPlatform != TargetPlatform.iOS)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                leading: Icon(
+                  Icons.system_update_alt,
+                  color: context.colors.accent,
+                ),
+                title: Text(tr('检查更新', 'Check for updates')),
+                subtitle: Text(
+                  _appVersion.isEmpty
+                      ? tr('看看有没有新版本')
+                      : tr('当前 $_appVersion', 'Current $_appVersion'),
+                ),
+                trailing: _checkingUpdate
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        Icons.chevron_right,
+                        size: 20,
+                        color: context.colors.textSecondary,
+                      ),
+                onTap: _checkingUpdate ? null : _checkUpdate,
               ),
-              title: Text(tr('检查更新', 'Check for updates')),
-              subtitle: Text(
-                _appVersion.isEmpty
-                    ? tr('看看有没有新版本')
-                    : tr('当前 $_appVersion', 'Current $_appVersion'),
-              ),
-              trailing: _checkingUpdate
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      Icons.chevron_right,
-                      size: 20,
-                      color: context.colors.textSecondary,
-                    ),
-              onTap: _checkingUpdate ? null : _checkUpdate,
-            ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               leading: Icon(

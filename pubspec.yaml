@@ -48,6 +48,8 @@ dependencies:
   mobile_scanner: ^7.4.2
   image_picker: ^1.2.4
   webview_flutter: ^4.14.1
+  # Android WebView 的定位授权回调（网页 request geolocation 时用）
+  webview_flutter_android: ^4.14.1
   web: ^1.1.2
   just_audio: ^0.10.6
   flutter_pdfview: ^1.4.5
@@ -64,7 +66,15 @@ dependencies:
   audioplayers: ^6.8.1
   # 现场游戏：玩家手机和独立游戏服务器之间的实时连接
   web_socket_channel: ^3.0.3
+  # 城市捉迷藏：WebView 里的网页要定位，Android 需要先拿系统权限
+  permission_handler: ^12.0.1
   barcode_widget: ^2.0.4
+  maplibre_gl: ^0.28.1
+  geolocator: ^14.0.1
+  flutter_image_compress: ^2.5.1
+  camera: ^0.12.2
+  app_links: ^7.2.2
+  add_2_calendar: ^3.1.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

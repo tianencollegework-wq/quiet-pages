@@ -200,20 +200,29 @@ class GameLiveCard extends StatelessWidget {
 Future<String?> showGameNameSheet(
   BuildContext context, {
   String initialName = '',
+  String? title,
+  String? subtitle,
 }) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (BuildContext context) => _GameNameSheet(initialName: initialName),
+    builder: (BuildContext context) =>
+        _GameNameSheet(initialName: initialName, title: title, subtitle: subtitle),
   );
 }
 
 class _GameNameSheet extends StatefulWidget {
-  const _GameNameSheet({required this.initialName});
+  const _GameNameSheet({
+    required this.initialName,
+    this.title,
+    this.subtitle,
+  });
 
   final String initialName;
+  final String? title;
+  final String? subtitle;
 
   @override
   State<_GameNameSheet> createState() => _GameNameSheetState();
@@ -273,15 +282,16 @@ class _GameNameSheetState extends State<_GameNameSheet> {
             ),
             const SizedBox(height: 18),
             Text(
-              tr('加入现场游戏'),
+              widget.title ?? tr('加入现场游戏'),
               style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Text(
-              tr(
-                '用真名或大家认得出的名字，主持人的报告里会显示。',
-                'Use a name your group will recognize. It appears in the host report.',
-              ),
+              widget.subtitle ??
+                  tr(
+                    '用真名或大家认得出的名字，主持人的报告里会显示。',
+                    'Use a name your group will recognize. It appears in the host report.',
+                  ),
               style: TextStyle(
                 fontSize: 13,
                 height: 1.55,

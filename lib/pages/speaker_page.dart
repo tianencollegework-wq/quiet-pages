@@ -195,7 +195,8 @@ class _SpeakerPageState extends State<SpeakerPage> {
   Widget _header(SpeakerInfo speaker) {
     final String? role = speaker.role;
     final String? focus = speaker.focus;
-    final String? gender = speaker.gender;
+    // 后台存的是 brother / sister，页面上只显示“弟兄 / 姊妹”
+    final String gender = genderLabel(speaker.gender);
     final bool hasDetails =
         speaker.bio != null ||
         speaker.courses != null ||
@@ -235,13 +236,13 @@ class _SpeakerPageState extends State<SpeakerPage> {
                       ),
                     ),
                   ],
-                  if (gender != null || focus != null) ...<Widget>[
+                  if (gender.isNotEmpty || focus != null) ...<Widget>[
                     const SizedBox(height: 9),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       children: <Widget>[
-                        if (gender != null) _SpeakerChip(text: gender),
+                        if (gender.isNotEmpty) _SpeakerChip(text: gender),
                         if (focus != null) _SpeakerChip(text: focus),
                       ],
                     ),

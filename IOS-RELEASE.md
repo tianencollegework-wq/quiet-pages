@@ -93,7 +93,9 @@ base64 AuthKey_XXXXXXXXXX.p8 | tr -d '\n'
 
 - **Xcode 26 / iOS 26 SDK**：Apple 从 2026-04-28 起要求上传必须用 Xcode 26+ 和 iOS 26 SDK。两个 workflow 已改为 `macos-26`，并加了 `xcodebuild -version` 步骤；第一次跑先看这一行是不是 26。
 - **年龄分级**：App 里有 AI 助手，App Store Connect 的分级问卷要如实回答 AI 相关项，不能按普通读经 App 给 4+。
-- **隐私标签**：至少列 Phone Number、Name、User Content、Device ID、Product Interaction；报名联系方式会保存，且小青会把问题发给第三方 AI（Z.ai GLM / DeepSeek）。
+- **隐私标签**：至少列 Name、Phone Number、Other User Contact Info、User Content、Device ID、Product Interaction、**Precise Location、Photos or Videos**；捉迷藏会把实时位置和任务照片传到游戏服务器，报名联系方式会保存，且小青会把问题发给第三方 AI（Z.ai GLM / DeepSeek）。`PrivacyInfo.xcprivacy` 已同步声明精确位置和照片。
+- **相机 / 定位用途**：相机用于扫小组码、扫签到码、捉迷藏任务拍照；定位只在主动加入捉迷藏后读取，并显示给同房间成员；中英文 `InfoPlist.strings` 已同步。
+- **iOS 17 日历**：`Info.plist` 已加 `NSCalendarsFullAccessUsageDescription` 和 `NSCalendarsWriteOnlyAccessUsageDescription`，否则点「添加到日历」可能闪退。
 - **审核员要能进 App**：App 只接受邀请，必须准备一个演示小组邀请。见下面的备注模板。
 - **iPad**：`TARGETED_DEVICE_FAMILY = "1,2"`，是通用 App，需要 iPad 截图并确认布局。
 - **上传方式**：workflow 里仍是 `altool`，没有在真实账号跑过；如果 Xcode 26 下报错，改用 Transporter 或 Xcode Organizer 上传。
@@ -121,7 +123,15 @@ Xiaoqing (AI assistant):
 - The app does not store chat history.
 
 Check-in / tickets:
-- Attendees show a QR ticket; staff can also check people in by name. Camera and photo library are only used for scanning the group invite.
+- Attendees show a QR ticket; staff can also check people in by name. Camera and photo library are used for scanning the group invite and check-in codes.
+
+City Hide & Seek:
+- The player opens it from the classroom page and chooses a role. A notice states that others in the same room can see their live location on the map, and that sharing stops when they leave.
+- Location is read only while the player is in the room (foreground). Task photos are uploaded to the game server and deleted when the host ends the round.
+- The host console is a separate web page used by the group organizer; this app only joins an open room.
+
+Calendar:
+- “Add to calendar” opens the system event editor (EKEventEditViewController). Nothing is saved unless the reviewer taps Save in that editor.
 
 Other:
 - Background audio is for sermon playback (UIBackgroundModes=audio).

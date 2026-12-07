@@ -6,15 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api.dart';
 import '../data/app_language.dart';
 import '../data/format.dart';
+import '../data/hide_session.dart';
 import '../data/models.dart';
 import '../data/net_status.dart';
 import '../data/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/game_live_card.dart';
+import '../widgets/hide_live_card.dart';
 import '../widgets/offline_banner.dart';
 import 'event_page.dart';
 import 'game_page.dart';
+import 'hide_game_page.dart';
 import 'homework_page.dart';
 import 'notice_page.dart';
 import 'quiz_page.dart';
@@ -58,6 +61,7 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
   Timer? _gamePollTimer;
   GameTicket? _gameTicket;
   GameActiveInfo? _game;
+  HideActiveInfo? _hide;
   bool _gameRequestInFlight = false;
   bool _appResumed = true;
 
@@ -115,6 +119,18 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
           );
           if (!mounted) return;
           final GameActiveInfo? next = info.active ? info : null;
+          // 捉迷藏是独立的一套；它挂了不影响答题入口。
+          HideActiveInfo? hide;
+          try {
+            final HideActiveInfo h = await Api.hideActive(
+              token: ticket.token,
+              gameOrigin: ticket.gameOrigin,
+            );
+            hide = h.active ? h : null;
+          } catch (_) {
+            hide = null;
+          }
+          if (!mounted) return;
           if (_game?.title != next?.title ||
               _game?.playerCount != next?.playerCount ||
               _game?.questionCount != next?.questionCount ||
@@ -122,8 +138,15 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
               _game?.alreadyJoined != next?.alreadyJoined ||
               _game?.joinable != next?.joinable ||
               _game?.state != next?.state ||
-              (_game == null) != (next == null)) {
-            setState(() => _game = next);
+              (_game == null) != (next == null) ||
+              _hide?.code != hide?.code ||
+              _hide?.playerCount != hide?.playerCount ||
+              _hide?.alreadyJoined != hide?.alreadyJoined ||
+              (_hide == null) != (hide == null)) {
+            setState(() {
+              _game = next;
+              _hide = hide;
+            });
           }
           return;
         } on ApiException catch (error) {
@@ -136,7 +159,12 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
       }
     } catch (_) {
       // 游戏服务器还没启动 / DNS 还没生效时，课堂页不能跟着报错。
-      if (mounted && _game != null) setState(() => _game = null);
+      if (mounted && (_game != null || _hide != null)) {
+        setState(() {
+          _game = null;
+          _hide = null;
+        });
+      }
     } finally {
       _gameRequestInFlight = false;
     }
@@ -180,10 +208,219 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
       ),
     );
     if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
     unawaited(_refreshGameEntry());
   }
 
-  Future<String?> _askGameName() async {
+  /// 城市捉迷藏：主持人开房后，App 用户点卡片直接进。
+  /// 房间码和规则由服务器定，这里只带票、昵称过去。
+  Future<void> _openHide() async {
+    HideActiveInfo? hide = _hide;
+    if (hide == null) return;
+    if (!hide.joinable && !hide.alreadyJoined) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('这一场已经满了，等下一场吧'))),
+      );
+      return;
+    }
+    // 现取一张新票：一场可能玩两小时，不能拿着快过期的票进房。
+    GameTicket? ticket;
+    try {
+      ticket = await Api.gameTicket();
+      _gameTicket = ticket;
+    } catch (_) {
+      ticket = _gameTicket;
+    }
+    if (!mounted) return;
+    hide = _hide;
+    if (ticket == null || hide == null) return;
+
+    final String? name = await _askGameName(forHide: true);
+    if (name == null || !mounted) return;
+    final String? role = await _askHideRole();
+    if (role == null || !mounted) return;
+    final GameTicket session = ticket;
+    final HideActiveInfo room = hide;
+    // 记住房号：万一中途进程被杀（拍照切相机就可能），重开 App 能自己接回去
+    await HideSession.save(
+      origin: session.gameOrigin,
+      code: room.code,
+      name: name,
+      role: role,
+    );
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext _) => HideGamePage(
+          origin: session.gameOrigin,
+          code: room.code,
+          ticket: session.token,
+          name: name,
+          role: role,
+        ),
+      ),
+    );
+    // 正常退出房间（或房间结束）就不用再接回去了
+    await HideSession.clear();
+    if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+    unawaited(_refreshGameEntry());
+  }
+
+  /// 进房前选身份；进房后服务端会锁住，不能再换。
+  Future<String?> _askHideRole() {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        final AppColors colors = context.colors;
+        return Material(
+          color: colors.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 18,
+              bottom: MediaQuery.paddingOf(context).bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  tr('选一个身份'),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  tr('进房后不能换，只对现在这一场有效。'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceHigh,
+                    borderRadius: AppRadius.card,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 18,
+                        color: colors.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr(
+                            '开始后，同房间的人会在地图上看到你的实时位置；离开房间就停止共享。不参加不会读取位置。',
+                            'Once the game starts, others in the room can see your live location on the map. Sharing stops when you leave. Location is not read if you do not join.',
+                          ),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.55,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _hideRoleTile(
+                  colors: colors,
+                  role: 'stalker',
+                  icon: Icons.visibility_off_outlined,
+                  title: tr('潜行者'),
+                  desc: tr('隐秘移动 · 做任务换隐身'),
+                ),
+                const SizedBox(height: 10),
+                _hideRoleTile(
+                  colors: colors,
+                  role: 'catcher',
+                  icon: Icons.center_focus_strong_outlined,
+                  title: tr('抓捕者'),
+                  desc: tr('读取所有潜行者位置'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _hideRoleTile({
+    required AppColors colors,
+    required String role,
+    required IconData icon,
+    required String title,
+    required String desc,
+  }) {
+    return InkWell(
+      borderRadius: AppRadius.card,
+      onTap: () => Navigator.of(context).pop(role),
+      child: Ink(
+        decoration: BoxDecoration(
+          color: colors.surfaceHigh,
+          borderRadius: AppRadius.card,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, color: colors.accent, size: 24),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      desc,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 18,
+                color: colors.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<String?> _askGameName({bool forHide = false}) async {
     SharedPreferences? prefs;
     try {
       prefs = await SharedPreferences.getInstance();
@@ -196,6 +433,8 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
     final String? name = await showGameNameSheet(
       context,
       initialName: _suggestedGameName(),
+      title: forHide ? tr('加入城市捉迷藏') : null,
+      subtitle: forHide ? tr('用真名或大家认得出的名字，房间里会显示。') : null,
     );
     final String? clean = name?.trim();
     if (clean == null || clean.isEmpty) return null;
@@ -485,7 +724,9 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
         entries.isNotEmpty &&
         (_nextCursor != null || _loadingMore || _moreError != null);
     final GameActiveInfo? liveGame = _game;
-    final int gameOffset = liveGame == null ? 0 : 1;
+    final HideActiveInfo? liveHide = _hide;
+    final int gameOffset =
+        (liveGame == null ? 0 : 1) + (liveHide == null ? 0 : 1);
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.builder(
@@ -500,10 +741,16 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
           if (index == 0) {
             return _ClassHeader(group: widget.group);
           }
-          if (gameOffset == 1 && index == 1) {
+          if (index == 1 && liveGame != null) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: GameLiveCard(game: liveGame!, onTap: _openGame),
+              child: GameLiveCard(game: liveGame, onTap: _openGame),
+            );
+          }
+          if (index == (liveGame == null ? 1 : 2) && liveHide != null) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: HideLiveCard(hide: liveHide, onTap: _openHide),
             );
           }
           final int sectionIndex = 1 + gameOffset;

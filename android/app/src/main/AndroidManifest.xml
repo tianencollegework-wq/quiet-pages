@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 扫管理员发的邀请二维码 -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- 城市捉迷藏：地图上显示彼此位置和距离 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- 音频后台播放：通知栏 / 锁屏控制 -->
     <!-- Android 13+ 通知权限：没有它，播放通知不会出现 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -36,6 +39,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- 分享网页底部的「打开 App」：直接进那一场活动 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="qingjiaowei" android:host="event"/>
             </intent-filter>
         </activity>
         <!-- 后台播放服务：锁屏 / 通知栏的播放控制走它 -->
@@ -98,6 +108,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="zoommtg"/>
+        </intent>
+        <!-- 添加到日历：Android 11+ 要能看见日历的「新建日程」 -->
+        <intent>
+            <action android:name="android.intent.action.INSERT"/>
+            <data android:mimeType="vnd.android.cursor.item/event"/>
         </intent>
         <!-- 聚会导航：装了就交给地图 App，没装会退回网页 -->
         <intent>

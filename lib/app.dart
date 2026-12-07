@@ -17,6 +17,8 @@ import 'data/app_update.dart';
 import 'data/audio_controller.dart';
 import 'data/bible_books.dart';
 import 'data/bible_prefs.dart';
+import 'data/deep_links.dart';
+import 'data/hide_session.dart';
 import 'data/notification_router.dart';
 import 'data/popup_controller.dart';
 import 'data/session.dart';
@@ -30,6 +32,7 @@ import 'pages/class_page.dart';
 import 'pages/content_page.dart';
 import 'pages/event_page.dart';
 import 'pages/groups_page.dart';
+import 'pages/hide_game_page.dart';
 import 'pages/home_page.dart';
 import 'pages/homework_page.dart';
 import 'pages/join_page.dart';
@@ -122,13 +125,31 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 分享网页的「打开 App」可能在启动页、应用锁或还没加入小组时到达，
+    // 先记下来，等主界面准备好再打开。
+    DeepLinks.instance.pendingEventId.addListener(_openPendingLink);
     _bootstrap();
   }
 
   @override
   void dispose() {
+    DeepLinks.instance.pendingEventId.removeListener(_openPendingLink);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// 打开分享链接指向的那场活动；没准备好时什么都不做，等下一次时机。
+  void _openPendingLink() {
+    final int? id = DeepLinks.instance.pendingEventId.value;
+    if (id == null || !mounted || _loading || !_connected || _locked) return;
+    final NavigatorState? navigator = appNavigatorKey.currentState;
+    if (navigator == null) return;
+    DeepLinks.instance.clear();
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext _) => EventPage(eventId: id),
+      ),
+    );
   }
 
   Future<void> _bootstrap() async {
@@ -154,6 +175,7 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
       unawaited(_checkStillValid());
       if (!lockEnabled) _afterLaunch();
     }
+    _openPendingLink();
   }
 
   Future<void> _checkStillValid() async {
@@ -184,12 +206,14 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
     });
     unawaited(_checkStillValid());
     _afterLaunch();
+    _openPendingLink();
   }
 
   Future<void> _unlock() async {
     if (!mounted) return;
     setState(() => _locked = false);
     _afterLaunch();
+    _openPendingLink();
   }
 
   /// 更新检查（连更新弹窗一起）结束之后再放行开屏提醒，两个弹窗别叠在一起。
@@ -311,6 +335,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _index = 0;
   bool _aiEnabled = false;
+  bool _hideResumeTried = false;
 
   @override
   void initState() {
@@ -323,7 +348,43 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       unawaited(UpdatesController.instance.start());
       // 从系统通知点进来的，等主界面真正挂好再跳
       NotificationRouter.instance.openPending();
+      unawaited(_resumeHide());
     });
+  }
+
+  /// 上一场捉迷藏还没结束时进程被系统杀了：重开 App 直接回到那间房。
+  /// 只有本机记着房号、且服务器那边这一场还开着、房号没变，才会接回去。
+  Future<void> _resumeHide() async {
+    if (_hideResumeTried) return;
+    _hideResumeTried = true;
+    final HideSession? saved = await HideSession.load();
+    if (saved == null || !mounted) return;
+    try {
+      final GameTicket ticket = await Api.gameTicket();
+      final HideActiveInfo active = await Api.hideActive(
+        token: ticket.token,
+        gameOrigin: ticket.gameOrigin,
+      );
+      if (!active.active || active.code.isEmpty || active.code != saved.code) {
+        await HideSession.clear();
+        return;
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext _) => HideGamePage(
+            origin: ticket.gameOrigin,
+            code: active.code,
+            ticket: ticket.token,
+            name: saved.name.isEmpty ? tr('玩家') : saved.name,
+            role: saved.role,
+          ),
+        ),
+      );
+      await HideSession.clear();
+    } catch (_) {
+      // 没网 / 票过期：安静地不接，用户自己进也一样的
+    }
   }
 
   Future<void> _loadAiConfig() async {

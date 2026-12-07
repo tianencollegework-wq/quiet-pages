@@ -255,10 +255,11 @@ class _SpeakerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // role / focus 偶尔会带上后台的英文称谓，统一转成中文再显示
     final List<String> meta = <String>[
-      if (speaker.role != null) speaker.role!,
-      if (speaker.focus != null) speaker.focus!,
-    ];
+      if (speaker.role != null) genderLabel(speaker.role),
+      if (speaker.focus != null) genderLabel(speaker.focus),
+    ]..removeWhere((String text) => text.isEmpty);
     return Material(
       color: context.colors.surface,
       borderRadius: AppRadius.card,

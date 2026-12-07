@@ -259,6 +259,18 @@ class Api {
     return HomeData.fromJson(_asMap(body));
   }
 
+  /// 生成活动分享页链接（带随机 token，按 id 猜不到）；活动没发布时后端拒绝。
+  static Future<String> eventShareUrl(int id) async {
+    final dynamic body = await _post('/api/events/$id/share', <String, dynamic>{});
+    final String url = body is Map && body['url'] is String
+        ? (body['url'] as String).trim()
+        : '';
+    if (url.isEmpty) {
+      throw ApiException(tr('分享链接生成失败，请稍后再试'));
+    }
+    return url;
+  }
+
   /// 给首页视频生成一个只读外链；后台关闭分享时后端会拒绝。
   static Future<String> shareVideo({required int cardId}) async {
     final Map<String, dynamic> body = _asMap(
@@ -631,17 +643,7 @@ class Api {
     required String token,
     required String gameOrigin,
   }) async {
-    final Uri? origin = Uri.tryParse(gameOrigin);
-    final bool localHttp =
-        origin != null &&
-        origin.scheme == 'http' &&
-        (origin.host == '127.0.0.1' || origin.host == 'localhost');
-    if (origin == null ||
-        origin.host.isEmpty ||
-        (origin.scheme != 'https' && !localHttp)) {
-      throw ApiException(tr('现场游戏地址不合法'));
-    }
-    final String base = gameOrigin.replaceAll(RegExp(r'/+$'), '');
+    final String base = _gameBase(gameOrigin);
     final http.Response response;
     try {
       response = await http
@@ -659,6 +661,47 @@ class Api {
       throw ApiException(tr('连不上游戏服务器'), network: true);
     }
     return GameActiveInfo.fromJson(_asMap(_decode(response)));
+  }
+
+  /// 城市捉迷藏：问游戏服务器主持人有没有开房。
+  /// 和现场游戏共用同一张设备票，失败时课堂页静默隐藏入口。
+  static Future<HideActiveInfo> hideActive({
+    required String token,
+    required String gameOrigin,
+  }) async {
+    final String base = _gameBase(gameOrigin);
+    final http.Response response;
+    try {
+      response = await http
+          .get(
+            Uri.parse('$base/api/hide/active'),
+            headers: <String, String>{
+              'accept': 'application/json',
+              'authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      throw ApiException(tr('游戏服务器有点慢'), network: true);
+    } catch (_) {
+      throw ApiException(tr('连不上游戏服务器'), network: true);
+    }
+    return HideActiveInfo.fromJson(_asMap(_decode(response)));
+  }
+
+  /// 游戏服务器地址只允许 https；本机调试时放行 127.0.0.1 / localhost。
+  static String _gameBase(String gameOrigin) {
+    final Uri? origin = Uri.tryParse(gameOrigin);
+    final bool localHttp =
+        origin != null &&
+        origin.scheme == 'http' &&
+        (origin.host == '127.0.0.1' || origin.host == 'localhost');
+    if (origin == null ||
+        origin.host.isEmpty ||
+        (origin.scheme != 'https' && !localHttp)) {
+      throw ApiException(tr('现场游戏地址不合法'));
+    }
+    return gameOrigin.replaceAll(RegExp(r'/+$'), '');
   }
 
   /// 当前聚会；还没有安排时返回 null。

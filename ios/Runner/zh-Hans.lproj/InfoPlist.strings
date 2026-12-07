@@ -2,5 +2,9 @@
 "CFBundleDisplayName" = "青椒味";
 
 /* 权限说明。 */
-"NSCameraUsageDescription" = "用相机扫描管理员生成的小组二维码，加入小组。";
+"NSCameraUsageDescription" = "用相机扫描小组二维码或签到码，在城市捉迷藏里拍任务照片。";
 "NSPhotoLibraryUsageDescription" = "从相册选一张小组二维码图片，用来加入小组。";
+"NSCalendarsUsageDescription" = "把小组活动加到你的日历，到点提醒你。";
+"NSCalendarsFullAccessUsageDescription" = "把小组活动加到你的日历，到点提醒你。";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "把小组活动加到你的日历，到点提醒你。";
+"NSLocationWhenInUseUsageDescription" = "城市捉迷藏需要你的位置：开始后，同房间成员会在地图上看到你的实时位置；离开房间就停止共享。";

@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:add_2_calendar/add_2_calendar.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -19,6 +18,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/related_meetings.dart';
 import '../widgets/web_page_view.dart';
+import 'event_signup_page.dart';
 import 'meeting_page.dart';
 import 'staff_checkin_page.dart';
 import 'ticket_page.dart';
@@ -37,16 +37,9 @@ class EventPage extends StatefulWidget {
 class _EventPageState extends State<EventPage> {
   ClassEventDetail? _detail;
   bool _loading = true;
-  bool _busy = false;
   bool _checkinBusy = false;
   Timer? _checkinTicker;
   String? _error;
-
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _contactController = TextEditingController();
-  final TextEditingController _noteController = TextEditingController();
-  final List<TextEditingController> _guestControllers =
-      <TextEditingController>[];
 
   @override
   void initState() {
@@ -62,28 +55,20 @@ class _EventPageState extends State<EventPage> {
           detail.mySignup?.checkedInAt != null) {
         return;
       }
-      _load(syncForm: false);
+      _load();
     });
   }
 
   @override
   void dispose() {
     _checkinTicker?.cancel();
-    for (final TextEditingController controller in _guestControllers) {
-      controller.dispose();
-    }
-    _nameController.dispose();
-    _contactController.dispose();
-    _noteController.dispose();
     super.dispose();
   }
 
-  Future<void> _load({bool syncForm = true}) async {
+  Future<void> _load() async {
     try {
       final ClassEventDetail detail = await Api.event(widget.eventId);
       if (!mounted) return;
-      // 定时刷新只更新签到状态，不能覆盖用户正在编辑的报名表单。
-      if (syncForm) _applySignup(detail.mySignup);
       setState(() {
         _detail = detail;
         _error = null;
@@ -92,7 +77,7 @@ class _EventPageState extends State<EventPage> {
     } catch (error) {
       if (!mounted) return;
       // 定时刷新失败时保留当前页面，不因为一次网络抖动把详情换成错误页。
-      if (!syncForm && _detail != null) return;
+      if (_detail != null) return;
       setState(() {
         _error = apiErrorMessage(error);
         _loading = false;
@@ -100,84 +85,9 @@ class _EventPageState extends State<EventPage> {
     }
   }
 
-  /// 只有「改自己的报名」才把上次填的带出来；
-  /// 第一次报名一律空白，因为每场活动来的人可能不一样。
-  void _applySignup(EventSignup? signup) {
-    _nameController.text = signup?.name ?? '';
-    _contactController.text = signup?.contact ?? '';
-    _noteController.text = signup?.note ?? '';
-    for (final TextEditingController controller in _guestControllers) {
-      controller.dispose();
-    }
-    _guestControllers.clear();
-    for (final String guest in signup?.guests ?? const <String>[]) {
-      _guestControllers.add(TextEditingController(text: guest));
-    }
-  }
-
   void _snack(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  void _addGuest() {
-    if (_guestControllers.length >= 3) {
-      _snack(tr('最多带 3 位同行人'));
-      return;
-    }
-    setState(() {
-      _guestControllers.add(TextEditingController());
-    });
-  }
-
-  void _removeGuest(int index) {
-    setState(() {
-      _guestControllers.removeAt(index).dispose();
-    });
-  }
-
-  Future<void> _submit() async {
-    final ClassEventDetail? detail = _detail;
-    if (detail == null || _busy) return;
-    final String name = _nameController.text.trim();
-    if (name.isEmpty) {
-      _snack(tr('请先填写姓名'));
-      return;
-    }
-    if (detail.askContact && _contactController.text.trim().isEmpty) {
-      _snack(tr('请填写联系方式'));
-      return;
-    }
-    final bool hadSignup = detail.mySignup != null;
-    final List<String> guests = _guestControllers
-        .map((TextEditingController controller) => controller.text.trim())
-        .where((String guest) => guest.isNotEmpty)
-        .toList(growable: false);
-    setState(() => _busy = true);
-    try {
-      final String status = await Api.signupEvent(
-        detail.id,
-        name: name,
-        guests: guests,
-        contact: _contactController.text.trim(),
-        note: _noteController.text.trim(),
-      );
-      if (!mounted) return;
-      await _load();
-      if (!mounted) return;
-      setState(() => _busy = false);
-      if (status == 'waitlist') {
-        _snack(hadSignup ? tr('已保存，还在候补名单里') : tr('名额满了，已进候补名单'));
-      } else {
-        _snack(hadSignup ? tr('已更新报名') : tr('报名成功'));
-      }
-      // 报名状态变了，马上重排活动提醒（候补转正也靠下一次同步）
-      unawaited(ReminderScheduler.instance.sync());
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _snack(apiErrorMessage(error));
-    }
   }
 
   Future<void> _checkin() async {
@@ -198,49 +108,130 @@ class _EventPageState extends State<EventPage> {
     }
   }
 
-  Future<void> _cancelSignup() async {
-    final ClassEventDetail? detail = _detail;
-    if (detail == null || _busy) return;
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        title: Text(tr('取消报名？')),
-        content: Text(tr('取消后名额会立刻放出来，候补的人可能自动转正。确定取消吗？')),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(tr('再想想')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(tr('取消报名')),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await Api.cancelEvent(detail.id);
-      if (!mounted) return;
-      await _load();
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _snack(tr('已取消报名'));
-      unawaited(ReminderScheduler.instance.sync());
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _snack(apiErrorMessage(error));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final ClassEventDetail? detail = _detail;
+    final bool showBar =
+        !_loading &&
+        _error == null &&
+        detail != null &&
+        detail.signupOpen &&
+        !detail.hasEnded;
     return Scaffold(
-      appBar: AppBar(title: Text(_detail?.summary.kindLabel ?? tr('活动'))),
+      appBar: AppBar(title: Text(detail?.summary.kindLabel ?? tr('活动'))),
       body: _body(),
+      bottomNavigationBar: showBar ? _signupBar(detail) : null,
     );
+  }
+
+  /// 底部固定报名入口：报名是这一页最主要的动作，不能埋在正文里。
+  Widget _signupBar(ClassEventDetail detail) {
+    final EventSignup? signup = detail.mySignup;
+    final bool signed = signup != null;
+    final bool waiting = signup?.isWaiting == true;
+    final String party = signed
+        ? (signup.guests.isEmpty
+              ? signup.name
+              : tr(
+                  '${signup.name} + ${signup.guests.length} 位同行',
+                  '${signup.name} + ${signup.guests.length} guests',
+                ))
+        : '';
+    return Container(
+      decoration: BoxDecoration(
+        color: context.colors.surface,
+        border: Border(
+          top: BorderSide(
+            color: context.colors.textSecondary.withValues(alpha: 0.14),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (signed) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(
+                    waiting ? Icons.hourglass_empty : Icons.check_circle,
+                    size: 16,
+                    color: waiting
+                        ? context.colors.warning
+                        : context.colors.accent,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      waiting
+                          ? tr('$party · 候补中', '$party · Waitlisted')
+                          : tr('$party · 已报名', '$party · Signed up'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.96, end: 1),
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutBack,
+              builder: (BuildContext context, double value, Widget? child) =>
+                  Transform.scale(scale: value, child: child),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton.icon(
+                  onPressed: _openSignup,
+                  icon: Icon(
+                    signed ? Icons.edit_outlined : Icons.how_to_reg_outlined,
+                    size: 19,
+                  ),
+                  label: Text(
+                    signed ? tr('修改报名信息') : tr('立即报名'),
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 进报名页；回来只认结果，具体提示按“新增 / 修改 / 候补 / 取消”分开。
+  Future<void> _openSignup() async {
+    final ClassEventDetail? detail = _detail;
+    if (detail == null) return;
+    final bool hadSignup = detail.mySignup != null;
+    final String? result = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (BuildContext _) => EventSignupPage(detail: detail),
+      ),
+    );
+    if (!mounted || result == null) return;
+    await _load();
+    if (!mounted) return;
+    unawaited(ReminderScheduler.instance.sync());
+    if (result == 'cancelled') {
+      _snack(tr('已取消报名'));
+    } else if (result == 'waitlist') {
+      _snack(tr('名额满了，已进候补名单'));
+    } else {
+      _snack(hadSignup ? tr('已更新报名') : tr('报名成功'));
+    }
   }
 
   Widget _body() {
@@ -259,8 +250,10 @@ class _EventPageState extends State<EventPage> {
     }
     final ClassEventDetail detail = _detail!;
     final ClassEventSummary summary = detail.summary;
+    // 底部有固定报名按钮时留出空间，正文最后一块不要被挡。
+    final bool barVisible = detail.signupOpen && !detail.hasEnded;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, barVisible ? 120 : 40),
       children: <Widget>[
         Text(
           detail.title,
@@ -509,11 +502,12 @@ class _EventPageState extends State<EventPage> {
             onTap: _openMeeting,
           ),
         ],
-        const SizedBox(height: 26),
-        if (detail.signupOpen && !detail.hasEnded)
-          _signupForm(detail)
-        else if (detail.mySignup != null)
+        // 报名表单已经搬进单独的报名页；这里只在报名关闭后保留只读卡片。
+        if ((!detail.signupOpen || detail.hasEnded) &&
+            detail.mySignup != null) ...<Widget>[
+          const SizedBox(height: 26),
           _readonlySignup(detail.mySignup!),
+        ],
       ],
     );
   }
@@ -851,7 +845,7 @@ class _EventPageState extends State<EventPage> {
     );
     if (!mounted) return;
     // 签到台里可能改了到场状态，回来顺手刷新一下。
-    _load(syncForm: false);
+    _load();
   }
 
   void _openMeeting(RelatedMeeting meeting) {
@@ -868,36 +862,22 @@ class _EventPageState extends State<EventPage> {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
-  String _shareText(ClassEventDetail detail) {
-    final StringBuffer text = StringBuffer(detail.title);
-    text.writeln();
-    text.writeln(eventTimeLabel(detail.startsAt, detail.endsAt));
-    if (detail.place != null && detail.place!.trim().isNotEmpty) {
-      text.writeln(tr('地点：${detail.place}', 'Place: ${detail.place}'));
-    }
-    if (detail.isCancelled || detail.isPostponed) {
-      text.writeln(
-        detail.isCancelled
-            ? tr('状态：活动已取消')
-            : tr('状态：活动已延期'),
-      );
-      if (detail.statusNote != null && detail.statusNote!.trim().isNotEmpty) {
-        text.writeln(detail.statusNote!.trim());
-      }
-    }
-    if (detail.description != null && detail.description!.trim().isNotEmpty) {
-      text.writeln();
-      text.write(detail.description!.trim());
-    }
-    return text.toString().trim();
-  }
-
+  /// 分享的是那张网页本身（系统链接项），不是一段文字。
+  /// 链接由服务端生成，带随机 token，按 id 猜不到。
   Future<void> _shareEvent(ClassEventDetail detail) async {
-    final String text = _shareText(detail);
+    final String url;
+    try {
+      url = await Api.eventShareUrl(detail.id);
+    } catch (_) {
+      if (!mounted) return;
+      _snack(tr('分享链接生成失败，请稍后再试'));
+      return;
+    }
+    if (!mounted) return;
     try {
       final ShareResult result = await SharePlus.instance.share(
         ShareParams(
-          text: text,
+          uri: Uri.parse(url),
           subject: detail.title,
           title: detail.title,
           sharePositionOrigin: _shareOrigin(),
@@ -905,9 +885,9 @@ class _EventPageState extends State<EventPage> {
       );
       if (!mounted) return;
       if (result.status == ShareResultStatus.unavailable) {
-        await Clipboard.setData(ClipboardData(text: text));
+        await Clipboard.setData(ClipboardData(text: url));
         if (!mounted) return;
-        _snack(tr('分享面板用不了，活动信息已复制'));
+        _snack(tr('分享面板用不了，链接已复制'));
       }
     } catch (_) {
       if (!mounted) return;
@@ -915,82 +895,40 @@ class _EventPageState extends State<EventPage> {
     }
   }
 
+  /// 打开手机上的日历，把这场活动填进「新建日程」里；用户在日历里按保存才算加好。
+  /// 以前是生成 .ics 再走分享面板，手机上看起来像“分享一个文件”，不是要的效果。
   Future<void> _addToCalendar(ClassEventDetail detail) async {
     final DateTime? start = detail.startsAt;
     if (start == null) {
       _snack(tr('这场活动还没有确定时间'));
       return;
     }
+    final DateTime from = start.toLocal();
+    final DateTime to = (detail.endsAt ?? start.add(const Duration(hours: 3)))
+        .toLocal();
+    final String notes = <String>[
+      if (detail.description != null) detail.description!,
+      if (detail.statusNote != null) detail.statusNote!,
+    ].join('\n\n').trim();
     try {
-      final Directory temp = await getTemporaryDirectory();
-      final File file = File(
-        '${temp.path}/qjw_event_${detail.id}_${DateTime.now().millisecondsSinceEpoch}.ics',
-      );
-      await file.writeAsString(_icsFor(detail), flush: true);
-      if (!mounted) return;
-      final ShareResult result = await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[XFile(file.path, mimeType: 'text/calendar')],
-          subject: detail.title,
+      final bool opened = await Add2Calendar.addEvent2Cal(
+        Event(
           title: detail.title,
-          sharePositionOrigin: _shareOrigin(),
+          description: notes.isEmpty ? null : notes,
+          location: detail.navigationText.isEmpty
+              ? null
+              : detail.navigationText,
+          startDate: from,
+          endDate: to,
         ),
       );
-      if (!mounted) return;
-      if (result.status == ShareResultStatus.unavailable) {
-        _snack(tr('日历文件分享不了，请再试一次'));
-      }
+      if (!mounted || opened) return;
+      _snack(tr('没有找到日历 App，请先装一个日历'));
     } catch (_) {
       if (!mounted) return;
-      _snack(tr('日历文件生成失败，请再试一次'));
+      _snack(tr('日历打不开，请稍后再试'));
     }
   }
-
-  String _icsFor(ClassEventDetail detail) {
-    final DateTime start = detail.startsAt!;
-    final DateTime end =
-        detail.endsAt ?? start.add(const Duration(hours: 3));
-    final StringBuffer out = StringBuffer();
-    out.writeln('BEGIN:VCALENDAR');
-    out.writeln('VERSION:2.0');
-    out.writeln('PRODID:-//QJW//Event//CN');
-    out.writeln('CALSCALE:GREGORIAN');
-    out.writeln('METHOD:PUBLISH');
-    out.writeln('BEGIN:VEVENT');
-    out.writeln('UID:qjw-event-${detail.id}@qingjiaowei');
-    out.writeln('DTSTAMP:${_icsDate(DateTime.now())}');
-    out.writeln('DTSTART:${_icsDate(start)}');
-    out.writeln('DTEND:${_icsDate(end)}');
-    out.writeln('SUMMARY:${_icsEscape(detail.title)}');
-    final String location = detail.navigationText;
-    if (location.isNotEmpty) {
-      out.writeln('LOCATION:${_icsEscape(location)}');
-    }
-    final StringBuffer description = StringBuffer();
-    if (detail.description != null) description.writeln(detail.description);
-    if (detail.statusNote != null) description.writeln(detail.statusNote);
-    if (description.isNotEmpty) {
-      out.writeln('DESCRIPTION:${_icsEscape(description.toString().trim())}');
-    }
-    if (detail.isCancelled) out.writeln('STATUS:CANCELLED');
-    out.writeln('END:VEVENT');
-    out.writeln('END:VCALENDAR');
-    return out.toString();
-  }
-
-  String _icsDate(DateTime value) {
-    final DateTime utc = value.toUtc();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${utc.year.toString().padLeft(4, '0')}${two(utc.month)}${two(utc.day)}'
-        'T${two(utc.hour)}${two(utc.minute)}${two(utc.second)}Z';
-  }
-
-  String _icsEscape(String value) => value
-      .replaceAll('\\', '\\\\')
-      .replaceAll(';', '\\;')
-      .replaceAll(',', '\\,')
-      .replaceAll('\r\n', '\\n')
-      .replaceAll('\n', '\\n');
 
   Future<void> _chooseEventMap(ClassEventDetail detail) async {
     final String address = detail.navigationText;
@@ -1299,148 +1237,6 @@ class _EventPageState extends State<EventPage> {
             ),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _signupForm(ClassEventDetail detail) {
-    final bool editing = detail.mySignup != null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          editing ? tr('修改报名') : tr('报名'),
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          tr('你的姓名'),
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 8),
-        _input(
-          controller: _nameController,
-          hint: tr('请填写姓名', 'Enter your name'),
-          maxLength: 40,
-        ),
-        if (detail.allowGuests) ...<Widget>[
-          const SizedBox(height: 18),
-          Text(
-            tr('同行人（最多 3 位）'),
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          for (int i = 0; i < _guestControllers.length; i += 1) ...<Widget>[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _input(
-                      controller: _guestControllers[i],
-                      hint: tr('同行人姓名'),
-                      maxLength: 40,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => _removeGuest(i),
-                    icon: const Icon(Icons.close, size: 19),
-                    tooltip: tr('去掉这一位'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (_guestControllers.length < 3)
-            TextButton.icon(
-              onPressed: _addGuest,
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(tr('加一位同行人')),
-            ),
-        ],
-        if (detail.askContact) ...<Widget>[
-          const SizedBox(height: 18),
-          Text(
-            tr('联系方式'),
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          _input(
-            controller: _contactController,
-            hint: tr('手机号或微信，只有组织者能看到'),
-            maxLength: 60,
-          ),
-        ],
-        const SizedBox(height: 18),
-        Text(
-          tr('备注（可留空）'),
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 8),
-        _input(
-          controller: _noteController,
-          hint: tr('例如：需要接送、会晚到', 'e.g. need a ride, arriving late'),
-          maxLength: 500,
-          maxLines: 3,
-        ),
-        const SizedBox(height: 22),
-        FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: Text(_submitLabel(detail)),
-        ),
-        if (editing && detail.mySignup!.canCancel) ...<Widget>[
-          const SizedBox(height: 6),
-          Center(
-            child: TextButton(
-              onPressed: _busy ? null : _cancelSignup,
-              child: Text(tr('取消报名')),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  String _submitLabel(ClassEventDetail detail) {
-    if (detail.mySignup != null) return tr('保存修改');
-    if (detail.full) return tr('加入候补');
-    return tr('我要报名');
-  }
-
-  Widget _input({
-    required TextEditingController controller,
-    required String hint,
-    required int maxLength,
-    int maxLines = 1,
-  }) {
-    return TextField(
-      controller: controller,
-      maxLength: maxLength,
-      maxLines: maxLines,
-      textInputAction: maxLines > 1
-          ? TextInputAction.newline
-          : TextInputAction.done,
-      decoration: InputDecoration(
-        hintText: hint,
-        counterText: '',
-        filled: true,
-        fillColor: context.colors.surface,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: AppRadius.cover,
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: AppRadius.cover,
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.cover,
-          borderSide: BorderSide(color: context.colors.accent),
-        ),
       ),
     );
   }
