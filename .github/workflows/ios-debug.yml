@@ -1,0 +1,44 @@
+name: iOS build debug
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check Xcode version
+        run: xcodebuild -version
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build with log
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} 2>&1 | tee /tmp/ios-build.log
+
+      - name: Annotate failure
+        if: failure()
+        run: |
+          tail -100 /tmp/ios-build.log > /tmp/ios-tail.txt || true
+          echo '### iOS build failure' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/ios-tail.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          MSG=$(tail -50 /tmp/ios-build.log | tr '\n' '|' | cut -c1-6000)
+          echo "::error title=iOS build failed::$MSG"
