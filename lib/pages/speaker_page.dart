@@ -379,7 +379,7 @@ class SpeakerAvatar extends StatelessWidget {
         ),
       ),
       child: Text(
-        name.isEmpty ? '讲' : name.substring(0, 1),
+        name.isEmpty ? tr('讲', 'S') : name.substring(0, 1),
         style: TextStyle(
           fontSize: size * 0.36,
           fontWeight: FontWeight.w700,

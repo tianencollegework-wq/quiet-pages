@@ -33,7 +33,7 @@ class HideGamePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          tr('城市捉迷藏'),
+          tr('城市捉迷藏', 'City Hide & Seek'),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
       ),

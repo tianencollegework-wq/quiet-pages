@@ -376,7 +376,9 @@ class _VideoBar extends StatelessWidget {
                       color: Colors.white,
                       size: 20,
                     ),
-                    tooltip: tr(value.volume <= 0 ? '取消静音' : '静音'),
+                    tooltip: value.volume <= 0
+                        ? tr('取消静音', 'Unmute')
+                        : tr('静音', 'Mute'),
                   ),
                   if (onFullscreen != null)
                     IconButton(
@@ -389,7 +391,9 @@ class _VideoBar extends StatelessWidget {
                         color: Colors.white,
                         size: 22,
                       ),
-                      tooltip: tr(isFullscreen ? '退出全屏' : '全屏'),
+                      tooltip: isFullscreen
+                          ? tr('退出全屏', 'Exit full screen')
+                          : tr('全屏', 'Full screen'),
                     ),
                 ],
               ),
@@ -798,9 +802,9 @@ class _FullscreenVideoPageState extends State<_FullscreenVideoPage> {
                                       ? Colors.white
                                       : Colors.white38,
                                 ),
-                          tooltip: tr(
-                            widget.shareEnabled ? '分享' : '分享未开启',
-                          ),
+                          tooltip: widget.shareEnabled
+                              ? tr('分享', 'Share')
+                              : tr('分享未开启', 'Sharing is off'),
                         ),
                     ],
                   ),

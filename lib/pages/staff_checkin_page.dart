@@ -518,12 +518,20 @@ class _StaffCheckinPageState extends State<StaffCheckinPage>
                   '${item.name} was already checked in.',
                 )
               : at == null
-                  ? tr('${item.name} 已签到')
-                  : tr('${item.name} 已签到，${clockLabel(at)}'),
+                  ? tr('${item.name} 已签到', '${item.name} checked in')
+                  : tr(
+                      '${item.name} 已签到，${clockLabel(at)}',
+                      '${item.name} checked in at ${clockLabel(at)}',
+                    ),
         );
       } else {
         await Api.staffUndo(widget.eventId, item.signupId);
-        _snack(tr('已撤销 ${item.name} 的签到'));
+        _snack(
+          tr(
+            '已撤销 ${item.name} 的签到',
+            'Undid check-in for ${item.name}',
+          ),
+        );
       }
       await _run(silent: true);
     } on ApiException catch (error) {
@@ -661,13 +669,24 @@ class _StaffCheckinPageState extends State<StaffCheckinPage>
     if (_loading && _items.isEmpty) return const SizedBox.shrink();
     return Row(
       children: <Widget>[
-        _filterChip(tr('全部 ${_items.length}'), !_onlyMissing, () {
-          setState(() => _onlyMissing = false);
-        }),
+        _filterChip(
+          tr('全部 ${_items.length}', 'All ${_items.length}'),
+          !_onlyMissing,
+          () {
+            setState(() => _onlyMissing = false);
+          },
+        ),
         const SizedBox(width: 8),
-        _filterChip(tr('未到 ${_missingItems.length}'), _onlyMissing, () {
-          setState(() => _onlyMissing = true);
-        }),
+        _filterChip(
+          tr(
+            '未到 ${_missingItems.length}',
+            'Not arrived ${_missingItems.length}',
+          ),
+          _onlyMissing,
+          () {
+            setState(() => _onlyMissing = true);
+          },
+        ),
       ],
     );
   }

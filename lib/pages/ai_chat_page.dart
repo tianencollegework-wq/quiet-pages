@@ -1462,6 +1462,25 @@ class _AiChatPageState extends State<AiChatPage> {
     return true;
   }
 
+  /// 最近三轮对话，让「那地点呢？」这种追问接得上。
+  /// 这次的问题单独放在 message 里，所以去掉最后一条用户消息，不重复带。
+  List<Map<String, String>> _aiHistory() {
+    final List<Map<String, String>> turns = <Map<String, String>>[];
+    for (final _ChatMessage item in _messages) {
+      final String text = item.text.trim();
+      if (text.isEmpty) continue;
+      turns.add(<String, String>{
+        'role': item.mine ? 'user' : 'assistant',
+        'content': text.length > 400 ? text.substring(0, 400) : text,
+      });
+    }
+    if (turns.isNotEmpty && turns.last['role'] == 'user') {
+      turns.removeLast();
+    }
+    if (turns.length > 6) return turns.sublist(turns.length - 6);
+    return turns;
+  }
+
   void _startAiRequest({
     required String displayText,
     required String command,
@@ -1480,12 +1499,14 @@ class _AiChatPageState extends State<AiChatPage> {
     });
     _scrollToEnd();
 
+    final List<Map<String, String>> history = _aiHistory();
     _subscription?.cancel();
     _subscription = Api.aiChatStream(
       message: command,
       surface: widget.surface,
       bibleRef: bibleRef,
       aiConsent: _aiConsented,
+      history: history,
     ).listen(
       (String delta) {
         // 停止后立刻发新问题时，旧的流可能还会吐数据，不能串到新气泡里

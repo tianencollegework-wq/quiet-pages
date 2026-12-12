@@ -118,6 +118,11 @@ class Api {
     });
   }
 
+  /// 删除这台手机在服务器上的全部数据；成功后通行证立即失效。
+  static Future<void> deleteDeviceData() async {
+    await _post('/api/device/delete', const <String, dynamic>{});
+  }
+
   /// 写操作：提交测验、存草稿、锁定都走这里。
   static Future<dynamic> _post(String path, Map<String, dynamic> body) async {
     final Uri uri = Uri.parse('${AppSession.baseUrl}$path');
@@ -173,6 +178,7 @@ class Api {
     required String surface,
     BibleReference? bibleRef,
     bool aiConsent = false,
+    List<Map<String, String>> history = const <Map<String, String>>[],
   }) async* {
     final http.Request request = http.Request(
       'POST',
@@ -190,6 +196,8 @@ class Api {
       // 新版 App 会走同意流程；旧版不带这个字段，后端继续按原行为回答。
       'aiConsentSupported': true,
       'aiConsent': aiConsent,
+      // 只带最近几轮，让追问能接上；服务端还会再截一次。
+      if (history.isNotEmpty) 'history': history,
       if (bibleRef != null) ...<String, dynamic>{
         'bookId': bibleRef.book.id,
         'chapter': bibleRef.chapter,

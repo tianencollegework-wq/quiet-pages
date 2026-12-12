@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/ai_consent.dart';
+import '../data/api.dart';
 import '../data/app_language.dart';
 import '../data/app_lock.dart';
 import '../data/session.dart';
@@ -27,6 +28,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _lockEnabled = false;
   bool _lockBusy = false;
   bool _aiConsent = false;
+  bool _deleting = false;
 
   String _legalUrl(String path) {
     final String prefix = AppLanguageController.instance.isEnglish ? '/en' : '';
@@ -301,13 +303,14 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _requestServerDeletion() async {
+    if (_deleting) return;
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: Text(tr('申请删除服务器数据？')),
+        title: Text(tr('永久删除服务器数据？')),
         content: Text(
           tr(
-            '会打开邮件，把这家手机的名字和小组一起发给我们。我们核对后删除服务器上的报名、作业和测验记录。这台手机上的内容不会自动清空。',
+            '会立刻删掉这台手机在服务器上的报名、同行人、作业、测验和小青记录。老师那边的批改和统计也会少掉这些记录。\n\n删完会退出小组，本机内容一起清空，不能恢复。',
           ),
         ),
         actions: <Widget>[
@@ -317,19 +320,45 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(tr('打开邮件', 'Open email')),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            child: Text(tr('永久删除', 'Delete permanently')),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
-    final String device = AppSession.deviceName ?? 'QJW device';
-    final String group = AppSession.groupName ?? 'QJW group';
-    openExternal(
-      context,
-      'mailto:contact@gracelink.cc?subject=QJW%20data%20deletion'
-      '&body=${Uri.encodeComponent('Please delete server data for $device ($group).')}',
-    );
+
+    setState(() => _deleting = true);
+    try {
+      await Api.deleteDeviceData();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              '删除失败，请检查网络后再试',
+              'Delete failed. Check your connection and try again.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    // 服务器已删除；本地内容也跟着清掉，回到加入页。
+    await widget.onDisconnected?.call();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
   }
 
   @override
@@ -479,8 +508,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     title: Text(tr('帮助与反馈', 'Help & feedback')),
                     subtitle: Text(
                       tr(
-                        '遇到问题、举报内容或申请删除数据',
-                        'Get help, report content, or request deletion',
+                        '遇到问题或举报内容',
+                        'Get help or report content',
                       ),
                     ),
                     trailing: Icon(
@@ -541,16 +570,22 @@ class _SettingsPageState extends State<SettingsPage> {
                       Icons.delete_forever_outlined,
                       color: context.colors.textSecondary,
                     ),
-                    title: Text(tr('申请删除服务器数据')),
+                    title: Text(tr('删除服务器数据')),
                     subtitle: Text(
-                      tr('报名、作业、测验记录；发邮件给开发者处理'),
+                      tr('报名、作业、测验、小青记录；立即删除，不能恢复'),
                     ),
-                    trailing: Icon(
-                      Icons.open_in_new,
-                      size: 18,
-                      color: context.colors.textSecondary,
-                    ),
-                    onTap: _requestServerDeletion,
+                    trailing: _deleting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            Icons.chevron_right,
+                            size: 20,
+                            color: context.colors.textSecondary,
+                          ),
+                    onTap: _deleting ? null : _requestServerDeletion,
                   ),
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16),

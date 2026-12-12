@@ -220,7 +220,11 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
     if (hide == null) return;
     if (!hide.joinable && !hide.alreadyJoined) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('这一场已经满了，等下一场吧'))),
+        SnackBar(
+          content: Text(
+            tr('这一场已经满了，等下一场吧', 'This game is full. Join the next one.'),
+          ),
+        ),
       );
       return;
     }
@@ -292,7 +296,7 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  tr('选一个身份'),
+                  tr('选一个身份', 'Choose a role'),
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
@@ -300,7 +304,10 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  tr('进房后不能换，只对现在这一场有效。'),
+                  tr(
+                    '进房后不能换，只对现在这一场有效。',
+                    'You cannot change it after joining. It applies to this game only.',
+                  ),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: colors.textSecondary,
@@ -346,16 +353,22 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
                   colors: colors,
                   role: 'stalker',
                   icon: Icons.visibility_off_outlined,
-                  title: tr('潜行者'),
-                  desc: tr('隐秘移动 · 做任务换隐身'),
+                  title: tr('潜行者', 'Stalker'),
+                  desc: tr(
+                    '隐秘移动 · 做任务换隐身',
+                    'Move unseen · Complete tasks to earn stealth',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 _hideRoleTile(
                   colors: colors,
                   role: 'catcher',
                   icon: Icons.center_focus_strong_outlined,
-                  title: tr('抓捕者'),
-                  desc: tr('读取所有潜行者位置'),
+                  title: tr('抓捕者', 'Catcher'),
+                  desc: tr(
+                    '读取所有潜行者位置',
+                    'See every stalker’s location',
+                  ),
                 ),
               ],
             ),
@@ -433,8 +446,13 @@ class _ClassPageState extends State<ClassPage> with WidgetsBindingObserver {
     final String? name = await showGameNameSheet(
       context,
       initialName: _suggestedGameName(),
-      title: forHide ? tr('加入城市捉迷藏') : null,
-      subtitle: forHide ? tr('用真名或大家认得出的名字，房间里会显示。') : null,
+      title: forHide ? tr('加入城市捉迷藏', 'Join Hide & Seek') : null,
+      subtitle: forHide
+          ? tr(
+              '用真名或大家认得出的名字，房间里会显示。',
+              'Use your real name or a name everyone knows. It will show in the room.',
+            )
+          : null,
     );
     final String? clean = name?.trim();
     if (clean == null || clean.isEmpty) return null;
@@ -1472,6 +1490,7 @@ class _EventFeedCard extends StatelessWidget {
                         if (event.myStatus != 'none' ||
                             event.full ||
                             event.deadlinePassed ||
+                            event.signupNotOpenYet ||
                             event.hasEnded)
                           _EventFeedChip(event: event),
                       ],

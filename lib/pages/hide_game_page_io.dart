@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:math' show Point;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -14,6 +14,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../data/api.dart';
+import '../data/app_language.dart';
 import '../data/models.dart';
 import '../data/xiaoqing_float_state.dart';
 import 'hide_photo_page.dart';
@@ -30,6 +31,8 @@ class HideGamePage extends StatefulWidget {
     required this.ticket,
     required this.name,
     required this.role,
+    this.demoLat,
+    this.demoLng,
   });
 
   final String origin;
@@ -37,6 +40,10 @@ class HideGamePage extends StatefulWidget {
   final String ticket;
   final String name;
   final String role;
+
+  /// 只给网页演示用：跳过浏览器定位，直接站在这一个点。
+  final double? demoLat;
+  final double? demoLng;
 
   @override
   State<HideGamePage> createState() => _HideGamePageState();
@@ -61,15 +68,20 @@ class _HideTask {
   final String title;
   final String desc;
   final int seconds;
+
   /// 目标点周围多少米内可以提交；抓捕者收到的任务不带 lat/lng。
   final int radius;
+
   /// 这条任务是不是必须拍照。
   final bool photo;
+
   /// 一次性任务：全房只有第一个完成的人拿得到奖励。
   final bool once;
+
   /// 奖励类型：stealth 隐身（默认） / revive 复活机会。
   final String reward;
   bool get rewardRevive => reward == 'revive';
+
   /// 已经有多少人完成（服务器下发，用来显示进度）。
   final int done;
   final double? lat;
@@ -79,9 +91,22 @@ class _HideTask {
 }
 
 /// 服务器没下发任务时的兜底，和网页版默认两条一致。
-const List<_HideTask> _defaultTasks = <_HideTask>[
-  _HideTask('t1', '到「城西基督教堂」门口拍一张照', '照片自动带上时间与位置', 45),
-  _HideTask('t2', '在「松台山」找到标记物并拍照', '找到标记物后拍照提交', 60),
+final List<_HideTask> _defaultTasks = <_HideTask>[
+  _HideTask(
+    't1',
+    tr(
+      '到「城西基督教堂」门口拍一张照',
+      'Take a photo at the entrance of Chengxi Christian Church',
+    ),
+    tr('照片自动带上时间与位置', 'The photo automatically includes time and location'),
+    45,
+  ),
+  _HideTask(
+    't2',
+    tr('在「松台山」找到标记物并拍照', 'Find the marker on Songtai Hill and take a photo'),
+    tr('找到标记物后拍照提交', 'Take a photo after finding the marker'),
+    60,
+  ),
 ];
 
 class _HidePlayer {
@@ -95,6 +120,7 @@ class _HidePlayer {
   bool reviving = false;
   DateTime? reviveUntil;
   bool reviveUsed = false;
+
   /// 被抓的时间，用来算 60 秒复活窗口还剩多久。
   DateTime? caughtAt;
   double? lat;
@@ -161,6 +187,9 @@ class _HideGamePageState extends State<HideGamePage>
   String _myId = '';
   String _code = '';
   String _mode = 'out';
+  String? _trackId;
+  Offset? _trackA;
+  Offset? _trackB;
   // 票只有 2 小时，房间能开 4 小时；掉线重连时换新票用这两个。
   String _origin = '';
   String _ticket = '';
@@ -168,9 +197,11 @@ class _HideGamePageState extends State<HideGamePage>
   bool _ticketRenewed = false;
   bool _joined = false;
   bool _reviveUsed = false;
+
   /// 做任务拿到的复活机会（一局最多一份）。
   int _reviveCharges = 0;
   DateTime? _reviveHoldUntil;
+
   /// 复活瞬间的整屏提示显示到什么时候；不挡操作，7 秒后自己消失。
   DateTime? _reviveFlashUntil;
   int _reviveMarkUntil = 0;
@@ -206,7 +237,22 @@ class _HideGamePageState extends State<HideGamePage>
     _origin = widget.origin;
     _ticket = widget.ticket;
     _xiaoqing.start();
-    _startLocation();
+    if (widget.demoLat != null && widget.demoLng != null) {
+      _pos = Position(
+        latitude: widget.demoLat!,
+        longitude: widget.demoLng!,
+        timestamp: DateTime.now(),
+        accuracy: 6,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: 0,
+        headingAccuracy: 0,
+        speed: 0,
+        speedAccuracy: 0,
+      );
+    } else {
+      _startLocation();
+    }
     _connect();
     _sendTimer = Timer.periodic(const Duration(seconds: 2), (_) => _sendPos());
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -224,7 +270,11 @@ class _HideGamePageState extends State<HideGamePage>
   /// 从系统设置改完权限/定位开关回来，自动重试一次，不用退出重进。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_ended) _startLocation();
+    if (state == AppLifecycleState.resumed &&
+        !_ended &&
+        widget.demoLat == null) {
+      _startLocation();
+    }
   }
 
   @override
@@ -245,7 +295,7 @@ class _HideGamePageState extends State<HideGamePage>
   /// 华为等没有 Google 服务的机型上，geolocator 默认走 FusedLocationProvider 拿不到点，
   /// 这里在 Android 上统一改用系统 LocationManager，普通机型也照样能用。
   LocationSettings _locSettings({int distanceFilter = 0}) {
-    if (Platform.isAndroid) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
         accuracy: LocationAccuracy.high,
         distanceFilter: distanceFilter,
@@ -304,15 +354,16 @@ class _HideGamePageState extends State<HideGamePage>
         _useLocalPosition(first);
         _centerOnMe(first);
       }
-      _posSub = Geolocator.getPositionStream(
-        locationSettings: _locSettings(distanceFilter: 3),
-      ).listen((Position p) {
-        if (!mounted) return;
-        setState(() => _pos = p);
-        _useLocalPosition(p);
-        _centerOnMe(p);
-        _sendPos();
-      });
+      _posSub =
+          Geolocator.getPositionStream(
+            locationSettings: _locSettings(distanceFilter: 3),
+          ).listen((Position p) {
+            if (!mounted) return;
+            setState(() => _pos = p);
+            _useLocalPosition(p);
+            _centerOnMe(p);
+            _sendPos();
+          });
     } catch (error) {
       debugPrint('hide location failed: $error');
       if (mounted) setState(() => _locationDenied = true);
@@ -384,22 +435,34 @@ class _HideGamePageState extends State<HideGamePage>
     if (code == 4001) {
       // 票过期了：换一张再连回来，座位还在服务器上，不用回课堂页。
       if (_ticketRenewed) {
-        _showEnd('游戏票已过期', '回课堂页重新进入。');
+        _showEnd(
+          tr('游戏票已过期', 'Game ticket expired'),
+          tr('回课堂页重新进入。', 'Open the classroom again to rejoin.'),
+        );
       } else {
         unawaited(_renewTicket());
       }
       return;
     }
     if (code == 4003) {
-      _showEnd('你被移出了房间', '主持人把你移出了这一场。');
+      _showEnd(
+        tr('你被移出了房间', 'You were removed from the room'),
+        tr('主持人把你移出了这一场。', 'The host removed you from this game.'),
+      );
       return;
     }
     if (code == 4004) {
-      _showEnd('活动已结束', '主持人结束了这一场，感谢参与。');
+      _showEnd(
+        tr('活动已结束', 'The game ended'),
+        tr('主持人结束了这一场，感谢参与。', 'The host ended this game. Thanks for playing.'),
+      );
       return;
     }
     if (code == 4005) {
-      _showEnd('只能从 App 进入', '这一场关闭了游客入口。');
+      _showEnd(
+        tr('只能从 App 进入', 'Use the app to join'),
+        tr('这一场关闭了游客入口。', 'Guest access is closed for this game.'),
+      );
       return;
     }
     _scheduleReconnect();
@@ -424,7 +487,12 @@ class _HideGamePageState extends State<HideGamePage>
       if (_ended) return;
       await _connect();
     } catch (_) {
-      if (!_ended) _showEnd('游戏票已过期', '回课堂页重新进入。');
+      if (!_ended) {
+        _showEnd(
+          tr('游戏票已过期', 'Game ticket expired'),
+          tr('回课堂页重新进入。', 'Open the classroom again to rejoin.'),
+        );
+      }
     } finally {
       _renewingTicket = false;
     }
@@ -478,21 +546,37 @@ class _HideGamePageState extends State<HideGamePage>
       case 'hide_grab_sent':
         final Map<String, dynamic>? grab =
             (msg['grab'] as Map<String, dynamic>?);
-        _toast('已通知 ${grab?['toName'] ?? '对方'}，等对方确认');
+        _toast(
+          tr(
+            '已通知 ${grab?['toName'] ?? '对方'}，等对方确认',
+            'Told ${grab?['toName'] ?? 'them'}. Waiting for their reply.',
+          ),
+        );
       case 'hide_caught':
         _onCaught(msg);
       case 'hide_caught_choice':
         _showCaughtChoice(msg);
       case 'hide_denied':
-        _toast('抓捕被否认，已记录争议');
+        _toast(
+          tr('抓捕被否认，已记录争议', 'The catch was denied. The dispute is recorded.'),
+        );
       case 'hide_converted':
         final bool mine = msg['id'] == _myId;
-        _toast(mine ? '你变成了抓捕者' : '${msg['name']} 变成了抓捕者');
+        _toast(
+          mine
+              ? tr('你变成了抓捕者', 'You are now a catcher')
+              : tr('${msg['name']} 变成了抓捕者', '${msg['name']} is now a catcher'),
+        );
       case 'hide_notice':
         _toast((msg['message'] as String?) ?? '');
       case 'hide_revive':
         if (msg['id'] != _myId) {
-          _toast('${msg['name']} 复活了，60 秒后回到场上');
+          _toast(
+            tr(
+              '${msg['name']} 复活了，60 秒后回到场上',
+              '${msg['name']} revived. They are back in 60 seconds.',
+            ),
+          );
         }
       case 'hide_revive_ok':
         final num? until = msg['until'] as num?;
@@ -520,14 +604,30 @@ class _HideGamePageState extends State<HideGamePage>
             }
           });
           HapticFeedback.heavyImpact();
-          _toast('保护结束：5 秒内还抓不到你，之后就能被抓了');
+          _toast(
+            tr(
+              '保护结束：5 秒内还抓不到你，之后就能被抓了',
+              'Protection over: you cannot be caught for 5 more seconds.',
+            ),
+          );
         } else {
-          _toast('${msg['name']} 回到了场上');
+          _toast(
+            tr('${msg['name']} 回到了场上', '${msg['name']} is back in the game'),
+          );
         }
       case 'hide_closed':
-        _showEnd('活动已结束', '主持人结束了这一场，感谢参与。');
+        _showEnd(
+          tr('活动已结束', 'The game ended'),
+          tr(
+            '主持人结束了这一场，感谢参与。',
+            'The host ended this game. Thanks for playing.',
+          ),
+        );
       case 'hide_kicked':
-        _showEnd('你被移出了房间', '主持人把你移出了这一场。');
+        _showEnd(
+          tr('你被移出了房间', 'You were removed from the room'),
+          tr('主持人把你移出了这一场。', 'The host removed you from this game.'),
+        );
     }
   }
 
@@ -564,7 +664,8 @@ class _HideGamePageState extends State<HideGamePage>
       }
       if (parsed.isNotEmpty) _tasks = parsed;
     }
-    final List<dynamic> list = (msg['players'] as List<dynamic>?) ?? <dynamic>[];
+    final List<dynamic> list =
+        (msg['players'] as List<dynamic>?) ?? <dynamic>[];
     for (final dynamic item in list) {
       if (item is! Map<String, dynamic>) continue;
       final String id = (item['id'] as String?) ?? '';
@@ -573,7 +674,7 @@ class _HideGamePageState extends State<HideGamePage>
         id,
         () => _HidePlayer(
           id: id,
-          name: (item['name'] as String?) ?? '同学',
+          name: (item['name'] as String?) ?? tr('同学', 'Friend'),
           role: (item['role'] as String?) ?? 'stalker',
         ),
       );
@@ -623,6 +724,11 @@ class _HideGamePageState extends State<HideGamePage>
         _reviveHoldUntil = hold == null || hold <= 0
             ? null
             : DateTime.fromMillisecondsSinceEpoch(hold.toInt());
+        if (_pos != null) {
+          player
+            ..lat = _pos!.latitude
+            ..lng = _pos!.longitude;
+        }
       }
     }
     final bool wasJoined = _joined;
@@ -630,6 +736,7 @@ class _HideGamePageState extends State<HideGamePage>
     _syncMarkers();
     // 身份和任务都到了才画任务点（抓捕者不给看）
     _syncTaskMarkers();
+    _validateTrack();
     if (!wasJoined) _sendPos();
     setState(() {});
   }
@@ -638,6 +745,7 @@ class _HideGamePageState extends State<HideGamePage>
     final _HidePlayer? player = _players[(msg['id'] as String?) ?? ''];
     if (player == null) return;
     if (msg['hidden'] == true) {
+      if (player.id == _trackId) _clearTrack(notify: true);
       // 隐身只骗地图（还能被抓）；保护期是彻底消失，别人的地图上直接拿掉
       if (player.reviving) {
         player
@@ -657,7 +765,101 @@ class _HideGamePageState extends State<HideGamePage>
     final num? acc = msg['acc'] as num?;
     if (acc != null) player.acc = acc.toDouble();
     _updateMarker(player);
+    if (player.id == _trackId) _updateTrackLine();
     setState(() {});
+  }
+
+  /* ---------------- 追踪目标 ---------------- */
+
+  _HidePlayer? get _tracked =>
+      _trackId == null ? null : _players[_trackId];
+
+  void _setTrack(String id) {
+    final _HidePlayer? player = _players[id];
+    if (player == null || player.out) return;
+    setState(() => _trackId = id);
+    _syncMarkers();
+    _updateTrackLine();
+  }
+
+  void _clearTrack({bool notify = false}) {
+    if (_trackId == null && _trackA == null && _trackB == null) return;
+    _trackId = null;
+    _trackA = null;
+    _trackB = null;
+    if (notify) _toast(tr('目标信号丢失', 'Target signal lost'));
+    if (mounted) setState(() {});
+    _syncMarkers();
+  }
+
+  void _validateTrack() {
+    final _HidePlayer? target = _tracked;
+    if (target == null) return;
+    if (target.out ||
+        target.reviving ||
+        target.stealth ||
+        target.lat == null ||
+        target.lng == null) {
+      _clearTrack(notify: true);
+    }
+  }
+
+  Future<void> _updateTrackLine() async {
+    final MapLibreMapController? map = _map;
+    final _HidePlayer? me = _me;
+    final _HidePlayer? target = _tracked;
+    if (map == null || !_styleReady) return;
+    if (me?.lat == null ||
+        me?.lng == null ||
+        target == null ||
+        target.lat == null ||
+        target.lng == null) {
+      if (_trackA != null || _trackB != null) {
+        setState(() {
+          _trackA = null;
+          _trackB = null;
+        });
+      }
+      return;
+    }
+    try {
+      final Point<num> a = await map.toScreenLocation(
+        LatLng(me!.lat!, me.lng!),
+      );
+      final Point<num> b = await map.toScreenLocation(
+        LatLng(target.lat!, target.lng!),
+      );
+      if (!mounted) return;
+      setState(() {
+        _trackA = Offset(a.x.toDouble(), a.y.toDouble());
+        _trackB = Offset(b.x.toDouble(), b.y.toDouble());
+      });
+    } catch (_) {}
+  }
+
+  double _trackBearing(_HidePlayer target) {
+    final _HidePlayer? me = _me;
+    if (me?.lat == null ||
+        me?.lng == null ||
+        target.lat == null ||
+        target.lng == null) {
+      return 0;
+    }
+    final double lat1 = me!.lat! * math.pi / 180;
+    final double lat2 = target.lat! * math.pi / 180;
+    final double dLng = (target.lng! - me.lng!) * math.pi / 180;
+    final double y = math.sin(dLng) * math.cos(lat2);
+    final double x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
+    return math.atan2(y, x);
+  }
+
+  String _trackSubtitle(_HidePlayer player) {
+    if (player.stealth) return tr('隐身中', 'Hidden');
+    if (player.reviving) return tr('复活中', 'Reviving');
+    final double? distance = _distanceTo(player);
+    if (distance == null) return tr('等待位置', 'Waiting for location');
+    return '${distance.round()} m';
   }
 
   void _onState(Map<String, dynamic> msg) {
@@ -681,7 +883,12 @@ class _HideGamePageState extends State<HideGamePage>
         _reviveCharges = (msg['reviveCharges'] as num?)?.toInt() ?? 1;
       });
       _syncTaskMarkers();
-      _toast('任务通过：获得一次复活机会（被抓时可用）');
+      _toast(
+        tr(
+          '任务通过：获得一次复活机会（被抓时可用）',
+          'Task complete: you earned one revive (usable when caught)',
+        ),
+      );
       return;
     }
     final num? until = msg['until'] as num?;
@@ -696,12 +903,16 @@ class _HideGamePageState extends State<HideGamePage>
     });
     _updateMarker(_me);
     _syncTaskMarkers();
-    _toast('任务通过：隐身 $seconds 秒已生效');
+    _toast(
+      tr(
+        '任务通过：隐身 $seconds 秒已生效',
+        'Task complete: stealth is active for $seconds seconds',
+      ),
+    );
   }
 
   void _onCaught(Map<String, dynamic> msg) {
-    final Map<String, dynamic>? grab =
-        (msg['grab'] as Map<String, dynamic>?);
+    final Map<String, dynamic>? grab = (msg['grab'] as Map<String, dynamic>?);
     final _HidePlayer? me = _me;
     if (grab != null && grab['to'] == _myId && me != null) {
       if (_mode != 'convert') {
@@ -713,7 +924,7 @@ class _HideGamePageState extends State<HideGamePage>
           me.out = true;
           me.caughtAt = DateTime.now();
           _removeMarker(me.id);
-          _toast('你被抓到了，进入观战');
+          _toast(tr('你被抓到了，进入观战', 'You were caught. You are now spectating.'));
         }
       }
     }
@@ -724,7 +935,8 @@ class _HideGamePageState extends State<HideGamePage>
 
   void _showGrabDialog(Map<String, dynamic> grab) {
     _pendingGrab = grab;
-    final String fromName = (grab['fromName'] as String?) ?? '有人';
+    final String fromName =
+        (grab['fromName'] as String?) ?? tr('有人', 'Someone');
     final int distance = (grab['distance'] as num?)?.toInt() ?? 0;
     showDialog<void>(
       context: context,
@@ -744,8 +956,8 @@ class _HideGamePageState extends State<HideGamePage>
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Text(
-                    '抓捕确认',
+                  Text(
+                    tr('抓捕确认', 'Confirm catch'),
                     style: TextStyle(
                       color: _text,
                       fontSize: 16,
@@ -761,7 +973,7 @@ class _HideGamePageState extends State<HideGamePage>
               ),
               const SizedBox(height: 4),
               Text(
-                '$fromName 说你被抓到了',
+                tr('$fromName 说你被抓到了', '$fromName says they caught you'),
                 style: const TextStyle(
                   color: _muted2,
                   fontSize: 11,
@@ -770,7 +982,10 @@ class _HideGamePageState extends State<HideGamePage>
               ),
               const SizedBox(height: 6),
               Text(
-                '距离 $distance m · 只作提示，不是判定',
+                tr(
+                  '距离 $distance m · 只作提示，不是判定',
+                  'Distance $distance m · for reference only',
+                ),
                 style: const TextStyle(
                   color: Color(0xFF9AA38F),
                   fontSize: 12,
@@ -782,7 +997,7 @@ class _HideGamePageState extends State<HideGamePage>
                 children: <Widget>[
                   Expanded(
                     child: _bigButton(
-                      '不是我',
+                      tr('不是我', 'Not me'),
                       ghost: true,
                       onTap: () => _answerGrab(false),
                     ),
@@ -790,7 +1005,7 @@ class _HideGamePageState extends State<HideGamePage>
                   const SizedBox(width: 10),
                   Expanded(
                     child: _bigButton(
-                      '确认被抓',
+                      tr('确认被抓', 'Yes, I was caught'),
                       onTap: () => _answerGrab(true),
                     ),
                   ),
@@ -818,7 +1033,9 @@ class _HideGamePageState extends State<HideGamePage>
 
   void _openGrabSheet() {
     final List<_HidePlayer> targets = _players.values
-        .where((_HidePlayer p) => p.role == 'stalker' && !p.out && p.id != _myId)
+        .where(
+          (_HidePlayer p) => p.role == 'stalker' && !p.out && p.id != _myId,
+        )
         .toList();
     targets.sort((_HidePlayer a, _HidePlayer b) {
       final double da = _distanceTo(a) ?? double.infinity;
@@ -826,7 +1043,7 @@ class _HideGamePageState extends State<HideGamePage>
       return da.compareTo(db);
     });
     if (targets.isEmpty) {
-      _toast('房间里还没有潜行者');
+      _toast(tr('房间里还没有潜行者', 'No stalkers in the room yet'));
       return;
     }
     showModalBottomSheet<void>(
@@ -844,8 +1061,8 @@ class _HideGamePageState extends State<HideGamePage>
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Text(
-                    '抓到人了',
+                  Text(
+                    tr('抓到人了', 'Catch someone'),
                     style: TextStyle(
                       color: _text,
                       fontSize: 16,
@@ -857,13 +1074,12 @@ class _HideGamePageState extends State<HideGamePage>
                 ],
               ),
               const SizedBox(height: 4),
-              const Text(
-                '点一个人发出抓捕通知，对方确认后才算抓到。',
-                style: TextStyle(
-                  color: _muted2,
-                  fontSize: 11,
-                  height: 1.6,
+              Text(
+                tr(
+                  '点一个人发出抓捕通知，对方确认后才算抓到。',
+                  'Tap a person to send a catch request. It counts after they confirm.',
                 ),
+                style: TextStyle(color: _muted2, fontSize: 11, height: 1.6),
               ),
               const SizedBox(height: 14),
               Flexible(
@@ -935,8 +1151,11 @@ class _HideGamePageState extends State<HideGamePage>
                                         const SizedBox(height: 3),
                                         Text(
                                           d == null
-                                              ? '还没有位置'
-                                              : '约 ${d.round()} m',
+                                              ? tr('还没有位置', 'No location yet')
+                                              : tr(
+                                                  '约 ${d.round()} m',
+                                                  'About ${d.round()} m',
+                                                ),
                                           style: const TextStyle(
                                             color: _muted2,
                                             fontSize: 10.5,
@@ -946,7 +1165,7 @@ class _HideGamePageState extends State<HideGamePage>
                                     ),
                                   ),
                                   Text(
-                                    '抓捕',
+                                    tr('抓捕', 'Catch'),
                                     style: TextStyle(
                                       color: _lime,
                                       fontSize: 11,
@@ -1018,16 +1237,19 @@ class _HideGamePageState extends State<HideGamePage>
       await _ensureImages(p);
       final LatLng at = LatLng(p.lat!, p.lng!);
       final bool mine = p.id == _myId;
+      final bool dimmed = _trackId != null && p.id != _trackId && !mine;
+      final double avatarSize = dimmed ? 0.38 : 1.0;
       final String avatarKey = _avatarKey(p);
       final String tagKey = _tagKey(p);
-      final double tagOffset = (mine ? 31.0 : 27.0) + 12;
+      final double tagOffset = dimmed ? 26.0 : (mine ? 31.0 : 27.0) + 12;
       final _MarkerSet? existing = _markers[p.id];
       if (existing == null) {
         final Symbol avatar = await map.addSymbol(
           SymbolOptions(
             geometry: at,
             iconImage: avatarKey,
-            iconSize: 1,
+            iconSize: avatarSize,
+            iconOpacity: dimmed ? 0.8 : 1,
             iconAnchor: 'center',
           ),
         );
@@ -1048,13 +1270,19 @@ class _HideGamePageState extends State<HideGamePage>
       }
       await map.updateSymbol(
         existing.avatar!,
-        SymbolOptions(geometry: at, iconImage: avatarKey),
+        SymbolOptions(
+          geometry: at,
+          iconImage: avatarKey,
+          iconSize: avatarSize,
+          iconOpacity: dimmed ? 0.8 : 1,
+        ),
       );
       await map.updateSymbol(
         existing.tag!,
         SymbolOptions(
           geometry: at,
           iconImage: tagKey,
+          iconOffset: Offset(0, tagOffset),
           iconOpacity: _showLabels && !(mine && p.stealth) ? 1 : 0,
         ),
       );
@@ -1143,11 +1371,7 @@ class _HideGamePageState extends State<HideGamePage>
 
     if (mine && stealth) {
       // 自己隐身：地图上只留一个小绿点
-      canvas.drawCircle(
-        c,
-        11,
-        Paint()..color = _lime.withValues(alpha: 0.16),
-      );
+      canvas.drawCircle(c, 11, Paint()..color = _lime.withValues(alpha: 0.16));
       canvas.drawCircle(c, 7, Paint()..color = _lime);
       canvas.drawCircle(
         c,
@@ -1165,14 +1389,9 @@ class _HideGamePageState extends State<HideGamePage>
         Paint()..color = accent.withValues(alpha: 0.10),
       );
       // 头像底
-      canvas.drawCircle(
-        c,
-        av / 2,
-        Paint()..color = const Color(0xFF12160F),
-      );
+      canvas.drawCircle(c, av / 2, Paint()..color = const Color(0xFF12160F));
       // 首字占位头像
-      final String initial =
-          p.name.isEmpty ? '?' : p.name.substring(0, 1);
+      final String initial = p.name.isEmpty ? '?' : p.name.substring(0, 1);
       _paintText(
         canvas,
         initial,
@@ -1205,14 +1424,7 @@ class _HideGamePageState extends State<HideGamePage>
             ..strokeWidth = 2.5
             ..color = const Color(0xFFEAF7C8),
         );
-        _paintText(
-          canvas,
-          '?',
-          c,
-          av * 0.38,
-          _onLime,
-          FontWeight.w800,
-        );
+        _paintText(canvas, '?', c, av * 0.38, _onLime, FontWeight.w800);
       }
       // 右上角身份徽章
       final Offset b = c + Offset(av / 2 - 7, -(av / 2 - 7));
@@ -1230,21 +1442,13 @@ class _HideGamePageState extends State<HideGamePage>
           b + const Offset(0, -4.5),
           ink,
         );
-        canvas.drawLine(
-          b + const Offset(0, 4.5),
-          b + const Offset(0, 7),
-          ink,
-        );
+        canvas.drawLine(b + const Offset(0, 4.5), b + const Offset(0, 7), ink);
         canvas.drawLine(
           b + const Offset(-7, 0),
           b + const Offset(-4.5, 0),
           ink,
         );
-        canvas.drawLine(
-          b + const Offset(4.5, 0),
-          b + const Offset(7, 0),
-          ink,
-        );
+        canvas.drawLine(b + const Offset(4.5, 0), b + const Offset(7, 0), ink);
       } else {
         // 潜行者：一片小叶子
         final Path leaf = Path()
@@ -1260,8 +1464,9 @@ class _HideGamePageState extends State<HideGamePage>
       (side * _dpr).round(),
       (side * _dpr).round(),
     );
-    final ByteData? data =
-        await image.toByteData(format: ui.ImageByteFormat.png);
+    final ByteData? data = await image.toByteData(
+      format: ui.ImageByteFormat.png,
+    );
     image.dispose();
     return data!.buffer.asUint8List();
   }
@@ -1313,8 +1518,9 @@ class _HideGamePageState extends State<HideGamePage>
       (w * _dpr).round(),
       (h * _dpr).round(),
     );
-    final ByteData? data =
-        await image.toByteData(format: ui.ImageByteFormat.png);
+    final ByteData? data = await image.toByteData(
+      format: ui.ImageByteFormat.png,
+    );
     image.dispose();
     return data!.buffer.asUint8List();
   }
@@ -1366,7 +1572,7 @@ class _HideGamePageState extends State<HideGamePage>
   void _openTasks() {
     final _HidePlayer? me = _me;
     if (me == null || me.role != 'stalker') {
-      _toast('抓捕者没有潜行任务');
+      _toast(tr('抓捕者没有潜行任务', 'Catchers do not have stalker tasks'));
       return;
     }
     showModalBottomSheet<void>(
@@ -1413,13 +1619,13 @@ class _HideGamePageState extends State<HideGamePage>
           ),
         );
       } catch (_) {
-        _toast('相机打不开，再试一次');
+        _toast(tr('相机打不开，再试一次', 'The camera did not open. Try again.'));
         return;
       }
       if (shot == null) return;
       Uint8List bytes = await shot.readAsBytes();
       if (bytes.isEmpty) {
-        _toast('照片是空的，重拍一张');
+        _toast(tr('照片是空的，重拍一张', 'The photo is empty. Take it again.'));
         return;
       }
       // 压到最长边 900 并转 WebP；压缩失败就按原样提交，别让拍照卡死
@@ -1462,8 +1668,7 @@ class _HideGamePageState extends State<HideGamePage>
         data = jsonDecode(res.body) as Map<String, dynamic>;
       } catch (_) {}
       if (res.statusCode == 200 && data['ok'] == true) {
-        final int seconds =
-            (data['seconds'] as num?)?.toInt() ?? task.seconds;
+        final int seconds = (data['seconds'] as num?)?.toInt() ?? task.seconds;
         final List<dynamic>? done = data['tasksDone'] as List<dynamic>?;
         if (done != null) {
           _tasksDone
@@ -1480,16 +1685,29 @@ class _HideGamePageState extends State<HideGamePage>
           _syncTaskMarkers();
         }
         if (data['reward'] == 'revive') {
-          _toast('任务通过：获得一次复活机会（被抓时可用）');
+          _toast(
+            tr(
+              '任务通过：获得一次复活机会（被抓时可用）',
+              'Task complete: you earned one revive (usable when caught)',
+            ),
+          );
         } else {
-          _toast('任务通过：隐身 $seconds 秒已生效');
+          _toast(
+            tr(
+              '任务通过：隐身 $seconds 秒已生效',
+              'Task complete: stealth is active for $seconds seconds',
+            ),
+          );
         }
         if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
       } else {
-        _toast((data['error'] ?? '提交失败，再试一次').toString());
+        _toast(
+          (data['error'] ?? tr('提交失败，再试一次', 'Submit failed. Try again.'))
+              .toString(),
+        );
       }
     } catch (_) {
-      _toast('网络不通，再试一次');
+      _toast(tr('网络不通，再试一次', 'No network. Try again.'));
     } finally {
       _taskUploading.remove(task.id);
       try {
@@ -1523,31 +1741,45 @@ class _HideGamePageState extends State<HideGamePage>
     final String status = done
         ? (reviveReward
               ? (ambushing
-                    ? '保护中 ${_fmtLeft(ambushLeft)}'
+                    ? tr(
+                        '保护中 ${_fmtLeft(ambushLeft)}',
+                        'Protected ${_fmtLeft(ambushLeft)}',
+                      )
                     : _reviveUsed
-                    ? '已复活 · 这一场用过了'
+                    ? tr('已复活 · 这一场用过了', 'Revived · already used this game')
                     : _reviveCharges > 0
-                    ? '未复活 · 被抓时自动用掉'
-                    : '已完成')
+                    ? tr(
+                        '未复活 · 被抓时自动用掉',
+                        'Revive ready · used automatically when caught',
+                      )
+                    : tr('已完成', 'Done'))
               : (stealthLeft > 0
-                    ? '隐身中 ${_fmtLeft(stealthLeft)}'
-                    : '已完成'))
+                    ? tr(
+                        '隐身中 ${_fmtLeft(stealthLeft)}',
+                        'Hidden ${_fmtLeft(stealthLeft)}',
+                      )
+                    : tr('已完成', 'Done')))
         : taken
-        ? '已被别人完成'
+        ? tr('已被别人完成', 'Someone else finished it')
         : !task.hasPoint
-        ? '待主持人设点'
+        ? tr('待主持人设点', 'Waiting for the host to set the point')
         : dist == null
-        ? '正在定位…'
+        ? tr('正在定位…', 'Locating…')
         : inRange
-        ? (task.photo ? '已到范围，可以拍照' : '已到范围，可以提交')
-        : '离目标 ${dist.round()} 米';
+        ? (task.photo
+              ? tr('已到范围，可以拍照', 'In range. You can take a photo.')
+              : tr('已到范围，可以提交', 'In range. You can submit.'))
+        : tr('离目标 ${dist.round()} 米', '${dist.round()} m to the target');
     // 复活后的冷静期：告诉玩家为什么站在圈里也交不了
     final DateTime? holdUntil = _reviveHoldUntil;
     final int holdLeft = holdUntil == null
         ? 0
         : holdUntil.difference(DateTime.now()).inSeconds;
     final String statusText = !done && !taken && holdLeft > 0
-        ? '$status · 复活冷静期 $holdLeft 秒'
+        ? tr(
+            '$status · 复活冷静期 $holdLeft 秒',
+            '$status · revive cooldown $holdLeft s',
+          )
         : status;
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
@@ -1601,9 +1833,9 @@ class _HideGamePageState extends State<HideGamePage>
                 const SizedBox(height: 4),
                 Text(
                   done
-                      ? '已完成'
+                      ? tr('已完成', 'Done')
                       : taken
-                      ? '已被别人完成'
+                      ? tr('已被别人完成', 'Someone else finished it')
                       : task.desc,
                   style: const TextStyle(
                     color: _muted2,
@@ -1624,12 +1856,26 @@ class _HideGamePageState extends State<HideGamePage>
                 const SizedBox(height: 7),
                 Text(
                   (task.rewardRevive
-                          ? '奖励 复活机会 · 被抓时能用一次'
-                          : '奖励 隐身 ${task.seconds} 秒') +
-                      (task.hasPoint ? ' · 目标 ${task.radius} 米内' : '') +
-                      (task.once ? ' · 一次性' : '') +
+                          ? tr(
+                              '奖励 复活机会 · 被抓时能用一次',
+                              'Reward: one revive · usable when caught',
+                            )
+                          : tr(
+                              '奖励 隐身 ${task.seconds} 秒',
+                              'Reward: stealth for ${task.seconds}s',
+                            )) +
+                      (task.hasPoint
+                          ? tr(
+                              ' · 目标 ${task.radius} 米内',
+                              ' · within ${task.radius} m',
+                            )
+                          : '') +
+                      (task.once ? tr(' · 一次性', ' · one-time') : '') +
                       (task.done > 0
-                          ? ' · 已完成 ${task.done}${_stalkerTotal > 0 ? '/$_stalkerTotal' : ''} 人'
+                          ? tr(
+                              ' · 已完成 ${task.done}${_stalkerTotal > 0 ? '/$_stalkerTotal' : ''} 人',
+                              ' · ${task.done}${_stalkerTotal > 0 ? '/$_stalkerTotal' : ''} done',
+                            )
                           : ''),
                   style: const TextStyle(
                     color: _lime,
@@ -1668,14 +1914,17 @@ class _HideGamePageState extends State<HideGamePage>
   }) {
     final bool enabled = inRange && !uploading;
     final String label = uploading
-        ? '提交中…'
+        ? tr('提交中…', 'Submitting…')
         : !task.hasPoint
-        ? '待设点'
+        ? tr('待设点', 'No point yet')
         : dist == null
-        ? '定位中'
+        ? tr('定位中', 'Locating')
         : inRange
-        ? (task.photo ? '拍照提交' : '提交')
-        : '还差 ${math.max(1, (dist - task.radius).round())} 米';
+        ? (task.photo ? tr('拍照提交', 'Take photo') : tr('提交', 'Submit'))
+        : tr(
+            '还差 ${math.max(1, (dist - task.radius).round())} 米',
+            '${math.max(1, (dist - task.radius).round())} m to go',
+          );
     return Material(
       color: enabled
           ? _lime.withValues(alpha: 0.06)
@@ -1698,10 +1947,7 @@ class _HideGamePageState extends State<HideGamePage>
           ),
           child: Text(
             label,
-            style: TextStyle(
-              color: enabled ? _lime : _muted2,
-              fontSize: 11,
-            ),
+            style: TextStyle(color: enabled ? _lime : _muted2, fontSize: 11),
           ),
         ),
       ),
@@ -1729,8 +1975,8 @@ class _HideGamePageState extends State<HideGamePage>
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Text(
-                    '编辑资料',
+                  Text(
+                    tr('编辑资料', 'Edit profile'),
                     style: TextStyle(
                       color: _text,
                       fontSize: 16,
@@ -1742,8 +1988,11 @@ class _HideGamePageState extends State<HideGamePage>
                 ],
               ),
               const SizedBox(height: 4),
-              const Text(
-                '房间里显示的名字，最多 8 个字。',
+              Text(
+                tr(
+                  '房间里显示的名字，最多 8 个字。',
+                  'The name shown in the room. Up to 8 characters.',
+                ),
                 style: TextStyle(color: _muted2, fontSize: 11),
               ),
               const SizedBox(height: 14),
@@ -1754,11 +2003,8 @@ class _HideGamePageState extends State<HideGamePage>
                 style: const TextStyle(color: _text, fontSize: 15),
                 cursorColor: _lime,
                 decoration: InputDecoration(
-                  counterStyle: const TextStyle(
-                    color: _muted2,
-                    fontSize: 10,
-                  ),
-                  hintText: '房间里显示的名字',
+                  counterStyle: const TextStyle(color: _muted2, fontSize: 10),
+                  hintText: tr('房间里显示的名字', 'Name in the room'),
                   hintStyle: const TextStyle(color: _muted2),
                   filled: true,
                   fillColor: const Color(0xFF0E120C),
@@ -1784,9 +2030,8 @@ class _HideGamePageState extends State<HideGamePage>
               SizedBox(
                 width: double.infinity,
                 child: _bigButton(
-                  '保存',
-                  onTap: () =>
-                      Navigator.of(ctx).pop(controller.text.trim()),
+                  tr('保存', 'Save'),
+                  onTap: () => Navigator.of(ctx).pop(controller.text.trim()),
                 ),
               ),
             ],
@@ -1800,7 +2045,7 @@ class _HideGamePageState extends State<HideGamePage>
     setState(() => me.name = name);
     _send(<String, dynamic>{'type': 'hide_rename', 'name': name});
     _updateMarker(me);
-    _toast('昵称已更新');
+    _toast(tr('昵称已更新', 'Name updated'));
   }
 
   /* ---------------- 结束 / 提示 ---------------- */
@@ -1867,7 +2112,7 @@ class _HideGamePageState extends State<HideGamePage>
               SizedBox(
                 width: double.infinity,
                 child: _bigButton(
-                  '回到课堂',
+                  tr('回到课堂', 'Back to classroom'),
                   onTap: () {
                     Navigator.of(ctx).pop();
                     if (mounted) Navigator.of(context).maybePop();
@@ -1901,17 +2146,14 @@ class _HideGamePageState extends State<HideGamePage>
           elevation: 0,
           margin: EdgeInsets.fromLTRB(40, 0, 40, 120 + safeBottom),
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(7),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           duration: const Duration(seconds: 2),
         ),
       );
   }
 
-  int _count(String role) => _players.values
-      .where((_HidePlayer p) => p.role == role && !p.out)
-      .length;
+  int _count(String role) =>
+      _players.values.where((_HidePlayer p) => p.role == role && !p.out).length;
 
   _HidePlayer? _nearestEnemy() {
     final _HidePlayer? me = _me;
@@ -1972,7 +2214,12 @@ class _HideGamePageState extends State<HideGamePage>
     _reviveMarkUntil = 0;
     _reviveMarks.clear();
     HapticFeedback.heavyImpact();
-    _toast('复活了：60 秒内别人看不到你，也抓不到你');
+    _toast(
+      tr(
+        '复活了：60 秒内别人看不到你，也抓不到你',
+        'Revived: others cannot see or catch you for 60 seconds',
+      ),
+    );
   }
 
   /// 保护期里每秒检查：30 秒冷静期过了能交任务，10 秒时要当心。
@@ -1990,11 +2237,21 @@ class _HideGamePageState extends State<HideGamePage>
     final int left = _reviveSecondsLeft();
     if (left <= 30 && _reviveMarks.add(30)) {
       HapticFeedback.lightImpact();
-      _toast('现在可以交任务了 · 保护还剩 $left 秒');
+      _toast(
+        tr(
+          '现在可以交任务了 · 保护还剩 $left 秒',
+          'You can submit tasks now · $left s of protection left',
+        ),
+      );
     }
     if (left <= 10 && _reviveMarks.add(10)) {
       HapticFeedback.mediumImpact();
-      _toast('保护还剩 $left 秒 · 之后别人又能看到你、抓到你了');
+      _toast(
+        tr(
+          '保护还剩 $left 秒 · 之后别人又能看到你、抓到你了',
+          '$left s of protection left · then others can see and catch you again',
+        ),
+      );
     }
   }
 
@@ -2016,7 +2273,11 @@ class _HideGamePageState extends State<HideGamePage>
 
   void _sendCaughtChoice(String choice) {
     _send(<String, dynamic>{'type': 'hide_caught_choice', 'choice': choice});
-    _toast(choice == 'revive' ? '选择复活：60 秒后回到场上' : '选择变成抓捕者');
+    _toast(
+      choice == 'revive'
+          ? tr('选择复活：60 秒后回到场上', 'Revive chosen: back in 60 seconds')
+          : tr('选择变成抓捕者', 'Become a catcher'),
+    );
   }
 
   String _stealthLeft() {
@@ -2043,8 +2304,9 @@ class _HideGamePageState extends State<HideGamePage>
       backgroundColor: _ink,
       body: Stack(
         children: <Widget>[
-          MapLibreMap(
-            styleString: '$_origin/map/style.json',
+          Positioned.fill(
+            child: MapLibreMap(
+              styleString: '$_origin/map/style.json',
             initialCameraPosition: const CameraPosition(
               target: LatLng(27.9938, 120.6994),
               zoom: 14,
@@ -2065,12 +2327,18 @@ class _HideGamePageState extends State<HideGamePage>
               _map?.setSymbolIconIgnorePlacement(true);
               _syncMarkers();
               _syncTaskMarkers();
+              _updateTrackLine();
               final Position? p = _pos;
               if (p != null) _centerOnMe(p);
+            },
+                        trackCameraPosition: true,
+            onCameraIdle: () {
+              _updateTrackLine();
             },
             compassEnabled: false,
             rotateGesturesEnabled: false,
             myLocationEnabled: false,
+            ),
           ),
 
           // 网页 .mapFx：中间透亮、四周压暗，顶部和底部更暗
@@ -2111,6 +2379,14 @@ class _HideGamePageState extends State<HideGamePage>
             ),
           ),
 
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _TrackLinePainter(a: _trackA, b: _trackB),
+              ),
+            ),
+          ),
+
           _buildHud(me),
 
           _buildStatHud(
@@ -2125,6 +2401,8 @@ class _HideGamePageState extends State<HideGamePage>
           if (_joined && me != null && !isCatcher && !out && !me.revivingNow)
             _buildTaskPill(),
 
+          if (_joined && isCatcher && !out) _buildTrackPanel(),
+
           if (_joined && me != null && me.revivingNow) _buildGhostBar(),
 
           if (_joined &&
@@ -2133,13 +2411,11 @@ class _HideGamePageState extends State<HideGamePage>
             _buildReviveFlash(),
 
           if (_joined && me != null)
-            _buildStatusBar(
-              me,
-              isCatcher: isCatcher,
-              out: out,
-            ),
+            _buildStatusBar(me, isCatcher: isCatcher, out: out),
 
-          if ((_locationDenied || _locationServiceOff) && !_ended)
+          if ((_locationDenied || _locationServiceOff) &&
+              !_ended &&
+              widget.demoLat == null)
             _buildLocationBanner(),
 
           if (!_joined && !_ended) _buildConnecting(),
@@ -2219,8 +2495,8 @@ class _HideGamePageState extends State<HideGamePage>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text(
-                    '城市捉迷藏',
+                  Text(
+                    tr('城市捉迷藏', 'City Hide & Seek'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -2295,7 +2571,10 @@ class _HideGamePageState extends State<HideGamePage>
               ),
               const SizedBox(width: 5),
               Text(
-                '$catchers 抓捕 · $stalkers 潜行',
+                tr(
+                  '$catchers 抓捕 · $stalkers 潜行',
+                  '$catchers catchers · $stalkers stalkers',
+                ),
                 style: const TextStyle(color: _muted, fontSize: 10),
               ),
             ],
@@ -2322,7 +2601,9 @@ class _HideGamePageState extends State<HideGamePage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              isCatcher ? '最近的潜行者' : '最近的抓捕者',
+              isCatcher
+                  ? tr('最近的潜行者', 'Nearest stalker')
+                  : tr('最近的抓捕者', 'Nearest catcher'),
               style: const TextStyle(
                 color: _muted2,
                 fontSize: 9.5,
@@ -2366,10 +2647,243 @@ class _HideGamePageState extends State<HideGamePage>
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  isCatcher ? '最近的潜行者距离你还有' : '最近的抓捕者距离你还有',
+                  isCatcher
+                      ? tr('最近的潜行者距离你还有', 'Distance to the nearest stalker')
+                      : tr('最近的抓捕者距离你还有', 'Distance to the nearest catcher'),
                   style: const TextStyle(color: _muted, fontSize: 11),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /* ---------- 抓捕者：锁定追踪 ---------- */
+
+  Widget _buildTrackPanel() {
+    final double safeBottom = MediaQuery.of(context).padding.bottom;
+    final _HidePlayer? target = _tracked;
+    if (target == null) {
+      return Positioned(
+        left: 14,
+        bottom: 112 + safeBottom,
+        child: GestureDetector(
+          onTap: _openTrackPicker,
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: _lime,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: _lime.withValues(alpha: 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(Icons.gps_fixed, size: 17, color: _onLime),
+                const SizedBox(width: 7),
+                Text(
+                  tr('追踪目标', 'Track target'),
+                  style: const TextStyle(
+                    color: _onLime,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final double? distance = _distanceTo(target);
+    final double bearing = _trackBearing(target);
+    return Positioned(
+      left: 14,
+      right: 14,
+      bottom: 112 + safeBottom,
+      child: Material(
+        color: const Color(0xE60A0D08),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: _openTrackPicker,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _lime.withValues(alpha: 0.55)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _palette[target.pal % _palette.length],
+                  ),
+                  child: Text(
+                    target.name.isEmpty ? '?' : target.name.substring(0, 1),
+                    style: const TextStyle(
+                      color: _onLime,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        tr('追踪中 · ${target.name}', 'Tracking · ${target.name}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _text,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        distance == null
+                            ? tr('等待位置', 'Waiting for location')
+                            : '${distance.round()} m',
+                        style: TextStyle(
+                          color: distance == null ? _muted2 : _lime,
+                          fontSize: 11,
+                          fontFamily: _mono,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Transform.rotate(
+                  angle: bearing,
+                  child: const Icon(
+                    Icons.navigation,
+                    size: 22,
+                    color: _lime,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                IconButton(
+                  onPressed: () => _clearTrack(),
+                  icon: const Icon(Icons.close, size: 18, color: _muted),
+                  tooltip: tr('停止追踪', 'Stop tracking'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTrackPicker() {
+    final List<_HidePlayer> list = _players.values
+        .where((_HidePlayer p) =>
+            p.role == 'stalker' && !p.out && p.id != _myId)
+        .toList()
+      ..sort((_HidePlayer a, _HidePlayer b) {
+        final double da = _distanceTo(a) ?? double.infinity;
+        final double db = _distanceTo(b) ?? double.infinity;
+        return da.compareTo(db);
+      });
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+              child: Row(
+                children: <Widget>[
+                  Text(
+                    tr('选择追踪目标', 'Choose a target'),
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    tr('${list.length} 个潜行者', '${list.length} stalkers'),
+                    style: const TextStyle(color: _muted2, fontSize: 10.5),
+                  ),
+                ],
+              ),
+            ),
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                child: Text(
+                  tr('现在没有可追踪的潜行者。', 'No stalkers to track right now.'),
+                  style: const TextStyle(color: _muted, fontSize: 12.5),
+                ),
+              )
+            else
+              ...list.map((_HidePlayer p) {
+                return ListTile(
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _setTrack(p.id);
+                  },
+                  leading: CircleAvatar(
+                    radius: 17,
+                    backgroundColor: _palette[p.pal % _palette.length],
+                    child: Text(
+                      p.name.isEmpty ? '?' : p.name.substring(0, 1),
+                      style: const TextStyle(
+                        color: _onLime,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  title: Text(
+                    p.name,
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    _trackSubtitle(p),
+                    style: TextStyle(
+                      color: p.stealth ? _muted2 : _muted,
+                      fontSize: 11,
+                    ),
+                  ),
+                  trailing: Icon(
+                    p.id == _trackId ? Icons.check_circle : Icons.gps_fixed,
+                    color: p.id == _trackId ? _lime : _muted2,
+                    size: 20,
+                  ),
+                );
+              }),
+            const SizedBox(height: 6),
           ],
         ),
       ),
@@ -2403,7 +2917,7 @@ class _HideGamePageState extends State<HideGamePage>
               onTap: () {
                 final Position? p = _pos;
                 if (p == null) {
-                  _toast('还没有定位');
+                  _toast(tr('还没有定位', 'No location yet'));
                   return;
                 }
                 _map?.animateCamera(
@@ -2426,7 +2940,11 @@ class _HideGamePageState extends State<HideGamePage>
     );
   }
 
-  Widget _mapButton(IconData icon, {required VoidCallback onTap, double size = 20}) {
+  Widget _mapButton(
+    IconData icon, {
+    required VoidCallback onTap,
+    double size = 20,
+  }) {
     return Material(
       color: const Color(0xD10A0D08),
       borderRadius: BorderRadius.circular(10),
@@ -2489,8 +3007,8 @@ class _HideGamePageState extends State<HideGamePage>
                 ],
               ),
               const SizedBox(width: 9),
-              const Text(
-                '潜行任务',
+              Text(
+                tr('潜行任务', 'Stalker tasks'),
                 style: TextStyle(
                   color: _onLime,
                   fontSize: 13,
@@ -2550,8 +3068,8 @@ class _HideGamePageState extends State<HideGamePage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Text(
-                '保护中',
+              Text(
+                tr('保护中', 'Protected'),
                 style: TextStyle(
                   color: _text,
                   fontSize: 12,
@@ -2569,8 +3087,8 @@ class _HideGamePageState extends State<HideGamePage>
                 ),
               ),
               const SizedBox(width: 7),
-              const Text(
-                '看不到你 · 抓不到你',
+              Text(
+                tr('看不到你 · 抓不到你', 'Cannot see or catch you'),
                 style: TextStyle(color: Color(0xFF9FB58A), fontSize: 10.5),
               ),
             ],
@@ -2624,8 +3142,8 @@ class _HideGamePageState extends State<HideGamePage>
                   ),
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  '你复活了',
+                Text(
+                  tr('你复活了', 'You revived'),
                   style: TextStyle(
                     color: Color(0xFFF4FAEA),
                     fontSize: 29,
@@ -2642,7 +3160,7 @@ class _HideGamePageState extends State<HideGamePage>
                       height: 1.6,
                     ),
                     children: <TextSpan>[
-                      const TextSpan(text: '接下来 '),
+                      TextSpan(text: tr('接下来 ', 'For the next ')),
                       TextSpan(
                         text: _reviveLeft(),
                         style: const TextStyle(
@@ -2652,13 +3170,13 @@ class _HideGamePageState extends State<HideGamePage>
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const TextSpan(text: ' 内'),
+                      TextSpan(text: tr(' 内', ' you are hidden.')),
                     ],
                   ),
                   textAlign: TextAlign.center,
                 ),
-                const Text(
-                  '别人看不到你，也抓不到你',
+                Text(
+                  tr('别人看不到你，也抓不到你', 'Others cannot see you or catch you.'),
                   style: TextStyle(
                     color: Color(0xFFB9C6AA),
                     fontSize: 13,
@@ -2667,8 +3185,11 @@ class _HideGamePageState extends State<HideGamePage>
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  '趁这 60 秒赶紧转移位置 · 30 秒后就能交任务',
+                Text(
+                  tr(
+                    '趁这 60 秒赶紧转移位置 · 30 秒后就能交任务',
+                    'Move now · you can submit tasks after 30 seconds',
+                  ),
                   style: TextStyle(
                     color: Color(0xFF8FA57A),
                     fontSize: 11.5,
@@ -2697,22 +3218,25 @@ class _HideGamePageState extends State<HideGamePage>
     final String reviveLeft = _reviveLeft();
     final bool reviving = reviveLeft.isNotEmpty;
     final String stateText = reviving
-        ? '保护中 $reviveLeft'
+        ? tr('保护中 $reviveLeft', 'Protected $reviveLeft')
         : out
-        ? '已出局 · 观战'
+        ? tr('已出局 · 观战', 'Out · spectating')
         : hiding
-        ? '隐身中 $stealth'
-        : (isCatcher ? '追捕中' : '共享中');
+        ? tr('隐身中 $stealth', 'Hidden $stealth')
+        : (isCatcher ? tr('追捕中', 'Pursuing') : tr('共享中', 'Sharing'));
     final Color stateColor = reviving
         ? _lime
         : out
         ? const Color(0xFFFF8A76)
         : _lime;
     final String subline = out
-        ? '已出局，只能观战'
+        ? tr('已出局，只能观战', 'You are out. You can only watch.')
         : me.lat == null || me.lng == null
-        ? '正在定位…'
-        : '位置已共享 · ±${(me.acc ?? 0).round()}m';
+        ? tr('正在定位…', 'Locating…')
+        : tr(
+            '位置已共享 · ±${(me.acc ?? 0).round()}m',
+            'Location shared · ±${(me.acc ?? 0).round()}m',
+          );
 
     return Positioned(
       left: 0,
@@ -2726,9 +3250,7 @@ class _HideGamePageState extends State<HideGamePage>
             end: Alignment.bottomCenter,
             colors: <Color>[Color(0xE6090C07), Color(0xFA070A05)],
           ),
-          border: Border(
-            top: BorderSide(color: _lime.withValues(alpha: 0.16)),
-          ),
+          border: Border(top: BorderSide(color: _lime.withValues(alpha: 0.16))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2833,11 +3355,15 @@ class _HideGamePageState extends State<HideGamePage>
                 ),
                 if (!out) ...<Widget>[
                   const SizedBox(width: 8),
-                  _miniButton('编辑资料', _rename),
+                  _miniButton(tr('编辑资料', 'Edit profile'), _rename),
                 ],
                 if (!out && isCatcher) ...<Widget>[
                   const SizedBox(width: 8),
-                  _miniButton('抓到人了', _openGrabSheet, danger: true),
+                  _miniButton(
+                    tr('抓到人了', 'Catch someone'),
+                    _openGrabSheet,
+                    danger: true,
+                  ),
                 ],
               ],
             ),
@@ -2847,11 +3373,7 @@ class _HideGamePageState extends State<HideGamePage>
     );
   }
 
-  Widget _miniButton(
-    String label,
-    VoidCallback onTap, {
-    bool danger = false,
-  }) {
+  Widget _miniButton(String label, VoidCallback onTap, {bool danger = false}) {
     return Material(
       color: danger
           ? _red.withValues(alpha: 0.06)
@@ -2904,8 +3426,14 @@ class _HideGamePageState extends State<HideGamePage>
             Expanded(
               child: Text(
                 serviceOff
-                    ? '手机定位服务没开，打开后才能共享位置'
-                    : '没有定位权限，别人看不到你的位置',
+                    ? tr(
+                        '手机定位服务没开，打开后才能共享位置',
+                        'Location services are off. Turn them on to share your location.',
+                      )
+                    : tr(
+                        '没有定位权限，别人看不到你的位置',
+                        'No location permission. Others cannot see your location.',
+                      ),
                 style: const TextStyle(
                   color: Color(0xFFFFB4A8),
                   fontSize: 11.5,
@@ -2916,8 +3444,8 @@ class _HideGamePageState extends State<HideGamePage>
               onPressed: serviceOff
                   ? Geolocator.openLocationSettings
                   : Geolocator.openAppSettings,
-              child: const Text(
-                '去设置',
+              child: Text(
+                tr('去设置', 'Settings'),
                 style: TextStyle(color: _lime, fontSize: 12),
               ),
             ),
@@ -2931,11 +3459,11 @@ class _HideGamePageState extends State<HideGamePage>
     return Positioned.fill(
       child: ColoredBox(
         color: _ink.withValues(alpha: 0.65),
-        child: const Center(
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SizedBox(
+              const SizedBox(
                 width: 26,
                 height: 26,
                 child: CircularProgressIndicator(
@@ -2943,10 +3471,10 @@ class _HideGamePageState extends State<HideGamePage>
                   color: _lime,
                 ),
               ),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Text(
-                '正在进入房间…',
-                style: TextStyle(color: _muted, fontSize: 12),
+                tr('正在进入房间…', 'Joining the room…'),
+                style: const TextStyle(color: _muted, fontSize: 12),
               ),
             ],
           ),
@@ -3066,8 +3594,8 @@ class _TasksSheetState extends State<_TasksSheet> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                const Text(
-                  '潜行任务',
+                Text(
+                  tr('潜行任务', 'Stalker tasks'),
                   style: TextStyle(
                     color: _HideGamePageState._text,
                     fontSize: 16,
@@ -3079,8 +3607,11 @@ class _TasksSheetState extends State<_TasksSheet> {
               ],
             ),
             const SizedBox(height: 4),
-            const Text(
-              '走到任务点附近再拍照提交，通过就立刻隐身。隐身只骗地图，不免疫抓捕。',
+            Text(
+              tr(
+                '走到任务点附近再拍照提交，通过就立刻隐身。隐身只骗地图，不免疫抓捕。',
+                'Go near the task point, then take a photo and submit. Stealth hides you on the map, but you can still be caught.',
+              ),
               style: TextStyle(
                 color: _HideGamePageState._muted2,
                 fontSize: 11,
@@ -3154,7 +3685,11 @@ class _CaughtChoiceDialogState extends State<_CaughtChoiceDialog> {
           ),
           child: Text(
             label,
-            style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: fg,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
       ),
@@ -3172,8 +3707,8 @@ class _CaughtChoiceDialogState extends State<_CaughtChoiceDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text(
-              '你被抓了',
+            Text(
+              tr('你被抓了', 'You were caught'),
               style: TextStyle(
                 color: _HideGamePageState._text,
                 fontSize: 16,
@@ -3182,7 +3717,10 @@ class _CaughtChoiceDialogState extends State<_CaughtChoiceDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              '你有一次复活机会：$_left 秒内二选一，不选就变成抓捕者。',
+              tr(
+                '你有一次复活机会：$_left 秒内二选一，不选就变成抓捕者。',
+                'You have one revive: choose within $_left seconds. If you do not choose, you become a catcher.',
+              ),
               style: const TextStyle(
                 color: _HideGamePageState._muted2,
                 fontSize: 11.5,
@@ -3193,14 +3731,14 @@ class _CaughtChoiceDialogState extends State<_CaughtChoiceDialog> {
             Row(
               children: <Widget>[
                 _card(
-                  '变成抓捕者',
+                  tr('变成抓捕者', 'Become a catcher'),
                   Colors.white.withValues(alpha: 0.04),
                   _HideGamePageState._text,
                   () => widget.onChoose('convert'),
                 ),
                 const SizedBox(width: 10),
                 _card(
-                  '复活（$_left 秒）',
+                  tr('复活（$_left 秒）', 'Revive ($_left s)'),
                   _HideGamePageState._lime,
                   _HideGamePageState._onLime,
                   () => widget.onChoose('revive'),
@@ -3212,4 +3750,54 @@ class _CaughtChoiceDialogState extends State<_CaughtChoiceDialog> {
       ),
     );
   }
+}
+
+/// 追踪线：红色虚线 + 外发光，画在 Flutter 层，保证盖在地图上面。
+class _TrackLinePainter extends CustomPainter {
+  const _TrackLinePainter({this.a, this.b});
+
+  final Offset? a;
+  final Offset? b;
+
+  static const Color _red = Color(0xFFFF5B3D);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset? from = a;
+    final Offset? to = b;
+    if (from == null || to == null) return;
+    final Paint glow = Paint()
+      ..color = _red.withValues(alpha: 0.20)
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round;
+    final Paint line = Paint()
+      ..color = _red
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    _dashed(canvas, from, to, glow, 8, 8);
+    _dashed(canvas, from, to, line, 8, 8);
+  }
+
+  void _dashed(
+    Canvas canvas,
+    Offset from,
+    Offset to,
+    Paint paint,
+    double dash,
+    double gap,
+  ) {
+    final double total = (to - from).distance;
+    if (total <= 0) return;
+    final Offset dir = (to - from) / total;
+    double at = 0;
+    while (at < total) {
+      final double end = math.min(at + dash, total);
+      canvas.drawLine(from + dir * at, from + dir * end, paint);
+      at = end + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrackLinePainter oldDelegate) =>
+      oldDelegate.a != a || oldDelegate.b != b;
 }

@@ -152,7 +152,7 @@ class _EventSignupPageState extends State<EventSignupPage> {
   String get _submitLabel {
     if (_editing) return tr('保存修改');
     if (_detail.full) return tr('加入候补');
-    return tr('提交报名');
+    return tr('提交报名', 'Submit sign-up');
   }
 
   @override
@@ -254,7 +254,10 @@ class _EventSignupPageState extends State<EventSignupPage> {
           if (_detail.full && !_editing) ...<Widget>[
             const SizedBox(height: 14),
             Text(
-              tr('名额已经满了，提交后会先放进候补。'),
+              tr(
+                '名额已经满了，提交后会先放进候补。',
+                'The event is full. You will join the waitlist after you submit.',
+              ),
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.5,

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../data/app_language.dart';
+
 /// 城市捉迷藏：任务拍照。
 ///
 /// 故意用 App 内相机，不唤起系统相机 App：一唤起系统相机，
@@ -35,13 +37,25 @@ class _HidePhotoPageState extends State<HidePhotoPage> {
       final PermissionStatus status = await Permission.camera.request();
       if (!status.isGranted) {
         if (mounted) {
-          setState(() => _err = '没有相机权限。到系统设置里允许「相机」后再试。');
+          setState(
+            () => _err = tr(
+              '没有相机权限。到系统设置里允许「相机」后再试。',
+              'No camera permission. Allow Camera in system settings and try again.',
+            ),
+          );
         }
         return;
       }
       final List<CameraDescription> cams = await availableCameras();
       if (cams.isEmpty) {
-        if (mounted) setState(() => _err = '这台设备没有可用的相机。');
+        if (mounted) {
+          setState(
+            () => _err = tr(
+              '这台设备没有可用的相机。',
+              'No camera is available on this device.',
+            ),
+          );
+        }
         return;
       }
       final CameraDescription back = cams.firstWhere(
@@ -61,7 +75,14 @@ class _HidePhotoPageState extends State<HidePhotoPage> {
       }
       setState(() => _cam = controller);
     } catch (_) {
-      if (mounted) setState(() => _err = '相机打不开，可以直接用系统相机拍。');
+      if (mounted) {
+        setState(
+          () => _err = tr(
+            '相机打不开，可以直接用系统相机拍。',
+            'Cannot open the camera. You can use the system camera.',
+          ),
+        );
+      }
     }
   }
 
@@ -135,9 +156,12 @@ class _HidePhotoPageState extends State<HidePhotoPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    const Text(
-                      '拍下现场 · 自动带上时间与位置',
-                      style: TextStyle(
+                    Text(
+                      tr(
+                        '拍下现场 · 自动带上时间与位置',
+                        'Capture the scene. Time and location are added.',
+                      ),
+                      style: const TextStyle(
                         color: Color(0xB3FFFFFF),
                         fontSize: 11.5,
                         letterSpacing: 0.4,
@@ -226,9 +250,9 @@ class _HidePhotoPageState extends State<HidePhotoPage> {
                 backgroundColor: _lime,
                 foregroundColor: _ink,
               ),
-              child: const Text(
-                '用系统相机',
-                style: TextStyle(fontWeight: FontWeight.w700),
+              child: Text(
+                tr('用系统相机', 'Use system camera'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
           ),

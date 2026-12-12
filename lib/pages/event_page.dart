@@ -115,7 +115,7 @@ class _EventPageState extends State<EventPage> {
         !_loading &&
         _error == null &&
         detail != null &&
-        detail.signupOpen &&
+        (detail.signupOpen || detail.signupNotOpenYet) &&
         !detail.hasEnded;
     return Scaffold(
       appBar: AppBar(title: Text(detail?.summary.kindLabel ?? tr('活动'))),
@@ -129,6 +129,8 @@ class _EventPageState extends State<EventPage> {
     final EventSignup? signup = detail.mySignup;
     final bool signed = signup != null;
     final bool waiting = signup?.isWaiting == true;
+    final bool notOpen = detail.signupNotOpenYet;
+    final String openAt = fullDateTimeLabel(detail.signupOpensAt);
     final String party = signed
         ? (signup.guests.isEmpty
               ? signup.name
@@ -190,13 +192,35 @@ class _EventPageState extends State<EventPage> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: _openSignup,
+                  onPressed: notOpen
+                      ? () => _snack(
+                          tr(
+                            '报名还没开放，$openAt 开放',
+                            'Sign-up is not open yet. It opens $openAt.',
+                          ),
+                        )
+                      : _openSignup,
+                  style: notOpen
+                      ? FilledButton.styleFrom(
+                          backgroundColor: context.colors.textSecondary
+                              .withValues(alpha: 0.18),
+                          foregroundColor: context.colors.textSecondary,
+                        )
+                      : null,
                   icon: Icon(
-                    signed ? Icons.edit_outlined : Icons.how_to_reg_outlined,
+                    notOpen
+                        ? Icons.lock_clock_outlined
+                        : signed
+                        ? Icons.edit_outlined
+                        : Icons.how_to_reg_outlined,
                     size: 19,
                   ),
                   label: Text(
-                    signed ? tr('修改报名信息') : tr('立即报名'),
+                    notOpen
+                        ? tr('$openAt 开放报名', 'Sign-up opens $openAt')
+                        : signed
+                        ? tr('修改报名信息', 'Edit sign-up')
+                        : tr('立即报名'),
                     style: const TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.w700,
@@ -251,7 +275,9 @@ class _EventPageState extends State<EventPage> {
     final ClassEventDetail detail = _detail!;
     final ClassEventSummary summary = detail.summary;
     // 底部有固定报名按钮时留出空间，正文最后一块不要被挡。
-    final bool barVisible = detail.signupOpen && !detail.hasEnded;
+    final bool barVisible =
+        (detail.signupOpen || detail.signupNotOpenYet) &&
+        !detail.hasEnded;
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 14, 20, barVisible ? 120 : 40),
       children: <Widget>[
@@ -349,6 +375,16 @@ class _EventPageState extends State<EventPage> {
               if (detail.contact != null) ...<Widget>[
                 const SizedBox(height: 10),
                 _contactRow(detail.contact!),
+              ],
+              if (detail.signupNotOpenYet) ...<Widget>[
+                const SizedBox(height: 10),
+                _meta(
+                  Icons.event_available_outlined,
+                  tr(
+                    '报名开放 ${fullDateTimeLabel(detail.signupOpensAt)}',
+                    'Sign-up opens ${fullDateTimeLabel(detail.signupOpensAt)}',
+                  ),
+                ),
               ],
               if (detail.signupDeadline != null) ...<Widget>[
                 const SizedBox(height: 10),
@@ -923,10 +959,15 @@ class _EventPageState extends State<EventPage> {
         ),
       );
       if (!mounted || opened) return;
-      _snack(tr('没有找到日历 App，请先装一个日历'));
+      _snack(
+        tr(
+          '没有找到日历 App，请先装一个日历',
+          'No calendar app found. Please install a calendar app first.',
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
-      _snack(tr('日历打不开，请稍后再试'));
+      _snack(tr('日历打不开，请稍后再试', 'Could not open the calendar. Try again later.'));
     }
   }
 

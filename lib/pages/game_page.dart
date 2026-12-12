@@ -24,6 +24,17 @@ import '../theme/app_theme.dart';
 /// 所以不要让一次断线把用户赶回课堂页。
 enum _GameStage { connecting, lobby, question, reveal, finalResult, closed }
 
+/// 交完答案等待时说的话。一句一句轮着来，让人别盯着空屏。
+const List<List<String>> _waitPhrases = <List<String>>[
+  <String>['好快！你是天才吗？', 'So fast. Are you a genius?'],
+  <String>['手速惊人！', 'Lightning hands!'],
+  <String>['这速度，服了。', 'That speed. Wow.'],
+  <String>['答得漂亮。', 'Nicely done.'],
+  <String>['稳！就等其他人了。', 'Solid. Now we wait.'],
+  <String>['已经交卷，等人到齐。', 'Locked in. Waiting for the rest.'],
+  <String>['不错不错，继续保持。', 'Nice. Keep it going.'],
+];
+
 /// 名次尽量写成「第一名」，只有 4 名以后才用数字。
 String gameRankLabel(int rank) {
   if (rank <= 0) return '—';
@@ -83,7 +94,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
   bool _connected = false;
   int _reconnectAttempt = 0;
   String _connectError = '';
-  String _roomTitle = '现场游戏';
+  String _roomTitle = tr('现场游戏', 'Live game');
   String _playerName = '';
   int _playerCount = 0;
   int _questionCount = 0;
@@ -95,8 +106,13 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
   int _answerCount = 0;
   int _remainingMs = 0;
   bool _answerLate = false;
-  String _closedTitle = '这一局已经结束';
-  String _closedMessage = '游戏房间已经关闭，可以回到课堂页。';
+  String _waitPhrase = '';
+  final Set<int> _multiPick = <int>{};
+  String _closedTitle = tr('这一局已经结束', 'This round has ended');
+  String _closedMessage = tr(
+    '游戏房间已经关闭，可以回到课堂页。',
+    'The game room is closed. You can go back to class.',
+  );
   final GameMusicController _music = GameMusicController();
   final XiaoqingFloatSuppression _floatSuppression =
       XiaoqingFloatSuppression();
@@ -229,7 +245,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
       setState(() {
         _connected = false;
         if (_stage == _GameStage.connecting) {
-          _connectError = _reconnectAttempt == 0 ? '' : '正在重新连接…';
+          _connectError = _reconnectAttempt == 0
+              ? ''
+              : tr('正在重新连接…', 'Reconnecting…');
         }
       });
     }
@@ -238,14 +256,26 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     try {
       channel = WebSocketChannel.connect(_socketUri());
     } catch (_) {
-      _handleSocketGone(generation, message: '连不上游戏服务器，正在重试…');
+      _handleSocketGone(
+        generation,
+        message: tr(
+          '连不上游戏服务器，正在重试…',
+          'Cannot reach the game server. Retrying…',
+        ),
+      );
       return;
     }
     _channel = channel;
     _subscription = channel.stream.listen(
       (dynamic raw) => _onSocketData(generation, raw),
       onError: (Object error) {
-        _handleSocketGone(generation, message: '网络断开了，正在自动重连…');
+        _handleSocketGone(
+          generation,
+          message: tr(
+            '网络断开了，正在自动重连…',
+            'Network lost. Reconnecting automatically…',
+          ),
+        );
       },
       onDone: () {
         if (generation != _socketGeneration) return;
@@ -259,7 +289,13 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           _showClosedForCode(code);
           return;
         }
-        _handleSocketGone(generation, message: '连接断开了，正在自动重连…');
+        _handleSocketGone(
+          generation,
+          message: tr(
+            '连接断开了，正在自动重连…',
+            'Connection lost. Reconnecting automatically…',
+          ),
+        );
       },
       cancelOnError: false,
     );
@@ -277,7 +313,13 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
             }
           })
           .catchError((Object _) {
-            _handleSocketGone(generation, message: '连不上游戏服务器，正在重试…');
+            _handleSocketGone(
+              generation,
+              message: tr(
+                '连不上游戏服务器，正在重试…',
+                'Cannot reach the game server. Retrying…',
+              ),
+            );
           }),
     );
   }
@@ -335,32 +377,53 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     String message;
     switch (code) {
       case 4001:
-        title = '已在另一处加入';
-        message = '这个身份在另一个页面重新连上了。为避免重复答题，这一页已经停止。';
+        title = tr('已在另一处加入', 'Joined somewhere else');
+        message = tr(
+          '这个身份在另一个页面重新连上了。为避免重复答题，这一页已经停止。',
+          'This name reconnected in another window. This page has stopped to prevent duplicate answers.',
+        );
         break;
       case 4002:
-        title = '这场游戏满了';
-        message = '现场最多 25 人，等下一场再一起玩。';
+        title = tr('这场游戏满了', 'This game is full');
+        message = tr(
+          '现场最多 25 人，等下一场再一起玩。',
+          'The room holds up to 25 people. Join the next game.',
+        );
         break;
       case 4003:
-        title = '加入已锁定';
-        message = '主持人已经开始，暂时不接受新的玩家。';
+        title = tr('加入已锁定', 'Joining is locked');
+        message = tr(
+          '主持人已经开始，暂时不接受新的玩家。',
+          'The host has started and is not taking new players.',
+        );
         break;
       case 4004:
-        title = '没有进行中的游戏';
-        message = '这场游戏可能已经结束，回到课堂页看看最新状态。';
+        title = tr('没有进行中的游戏', 'No game in progress');
+        message = tr(
+          '这场游戏可能已经结束，回到课堂页看看最新状态。',
+          'This game may have ended. Go back to class to check.',
+        );
         break;
       case 4005:
-        title = '你被移出了游戏';
-        message = '主持人把你从这一场移除了，可以回到课堂页。';
+        title = tr('你被移出了游戏', 'You were removed from the game');
+        message = tr(
+          '主持人把你从这一场移除了，可以回到课堂页。',
+          'The host removed you from this game. You can go back to class.',
+        );
         break;
       case 4006:
-        title = '这一局结束了';
-        message = '游戏房间已经关闭，完整报告在主持人的电脑上。';
+        title = tr('这一局结束了', 'This round has ended');
+        message = tr(
+          '游戏房间已经关闭，完整报告在主持人的电脑上。',
+          'The game room is closed. The host has the full report.',
+        );
         break;
       default:
-        title = '连接断开了';
-        message = '游戏服务器暂时连不上，可以回到课堂页稍后再试。';
+        title = tr('连接断开了', 'Connection lost');
+        message = tr(
+          '游戏服务器暂时连不上，可以回到课堂页稍后再试。',
+          'Cannot reach the game server. Go back to class and try again later.',
+        );
     }
     setState(() {
       _stage = _GameStage.closed;
@@ -399,7 +462,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           _connected = true;
           _connectError = '';
           _playerName = _textOr(player['name'], _playerName);
-          _roomTitle = room.title;
+          _roomTitle = room.title.trim().isEmpty
+              ? tr('现场游戏', 'Live game')
+              : room.title;
           _playerCount = room.playerCount;
           _questionCount = room.questionCount;
           _locked = room.locked;
@@ -414,7 +479,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         setState(() {
           _connected = true;
           _stage = _GameStage.lobby;
-          _roomTitle = lobby.title;
+          _roomTitle = lobby.title.trim().isEmpty
+              ? tr('现场游戏', 'Live game')
+              : lobby.title;
           _playerCount = lobby.playerCount;
           _questionCount = lobby.questionCount;
           _locked = lobby.locked;
@@ -435,6 +502,10 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           _answerLate = false;
           _remainingMs = question.remainingMs;
           _answerCount = 0;
+          _multiPick
+            ..clear()
+            ..addAll(question.answeredChoices);
+          if (question.answeredChoice != null) _pickWaitPhrase();
         });
         _beginQuestionClock();
         break;
@@ -443,8 +514,12 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         setState(() {
           _connected = true;
           _choice = ack.choice;
+          _multiPick
+            ..clear()
+            ..addAll(ack.choices);
           _answerCount = ack.answerCount;
           if (ack.playerCount > 0) _playerCount = ack.playerCount;
+          _pickWaitPhrase();
         });
         break;
       case 'answer_late':
@@ -465,6 +540,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           _stage = _GameStage.reveal;
           _reveal = reveal;
           _choice = reveal.choice;
+          _multiPick
+            ..clear()
+            ..addAll(reveal.choices);
           _answerCount = reveal.answerCount;
           _playerCount = reveal.playerCount;
           _remainingMs = 0;
@@ -487,13 +565,11 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         setState(() {
           _stage = _GameStage.closed;
           _connected = false;
-          _closedTitle = '这一局结束了';
-          _closedMessage = data['reason'] is String
-              ? tr(
-                  '游戏房间已经关闭，可以回到课堂页。',
-                  'The game room has closed. You can return to class.',
-                )
-              : '游戏房间已经关闭，可以回到课堂页。';
+          _closedTitle = tr('这一局结束了', 'This round has ended');
+          _closedMessage = tr(
+            '游戏房间已经关闭，可以回到课堂页。',
+            'The game room has closed. You can return to class.',
+          );
         });
         break;
       case 'player_count':
@@ -517,6 +593,149 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         break;
     }
     _syncMusicForStage();
+  }
+
+  void _pickWaitPhrase() {
+    final List<String> pair =
+        _waitPhrases[math.Random().nextInt(_waitPhrases.length)];
+    _waitPhrase = tr(pair[0], pair[1]);
+  }
+
+  /// 交完答案的整屏等待：一句鼓励话 + 已经交了几个人。
+  Widget _waitingView() {
+    final GameQuestion? question = _question;
+    final int seconds = (_remainingMs + 999) ~/ 1000;
+    final bool hasChoice =
+        question != null &&
+        _choice != null &&
+        _choice! >= 0 &&
+        _choice! < question.options.length;
+    final List<int> picked = hasChoice
+        ? (question.isMulti && _multiPick.isNotEmpty
+              ? (_multiPick.toList()..sort())
+              : <int>[_choice!])
+        : const <int>[];
+    final String pickedLabel = picked
+        .where((int index) => index >= 0 && index < question!.options.length)
+        .map((int index) => question!.options[index])
+        .join('、');
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 34),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 96,
+              height: 96,
+              child: Stack(
+                alignment: Alignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      backgroundColor: context.colors.surfaceHigh,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        context.colors.accent,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.check_rounded,
+                    size: 38,
+                    color: context.colors.accent,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 26),
+            Text(
+              _waitPhrase.isEmpty
+                  ? tr('答案已提交', 'Answer submitted')
+                  : _waitPhrase,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 23,
+                height: 1.4,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _question?.isPoll == true
+                  ? tr(
+                      '已投票 $_answerCount/$_playerCount 人',
+                      'Voted · $_answerCount/$_playerCount',
+                    )
+                  : tr(
+                      '已提交 $_answerCount/$_playerCount 人，等其他人答完',
+                      'Submitted $_answerCount/$_playerCount · waiting for the rest',
+                    ),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: context.colors.textSecondary,
+              ),
+            ),
+            if (seconds > 0) ...<Widget>[
+              const SizedBox(height: 4),
+              Text(
+                tr('还剩 $seconds 秒公布结果', 'Results in $seconds s'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: context.colors.textSecondary,
+                ),
+              ),
+            ],
+            if (hasChoice) ...<Widget>[
+              const SizedBox(height: 24),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: context.colors.surface,
+                  borderRadius: AppRadius.pill,
+                  border: Border.all(color: context.colors.divider),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _optionColors[_choice! % _optionColors.length],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        tr(
+                          '你选了：$pickedLabel',
+                          'You picked: $pickedLabel',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _beginQuestionClock() {
@@ -553,6 +772,38 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     try {
       channel.sink.add(
         jsonEncode(<String, dynamic>{'type': 'answer', 'choice': index}),
+      );
+    } catch (_) {
+      setState(() => _choice = null);
+      _showSnack(tr('没发出去，正在重连', 'Could not send. Reconnecting.'));
+    }
+  }
+
+  void _toggleMulti(int index) {
+    if (_choice != null || !_connected || _remainingMs <= 0) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      if (!_multiPick.add(index)) _multiPick.remove(index);
+    });
+  }
+
+  void _submitMulti() {
+    if (!_canAnswer || _multiPick.isEmpty) return;
+    final WebSocketChannel? channel = _channel;
+    if (channel == null) {
+      _showSnack(tr('还没连上，稍等一下', 'Not connected yet. One moment.'));
+      return;
+    }
+    final List<int> picks = _multiPick.toList()..sort();
+    setState(() {
+      _choice = picks.first;
+      _answerCount = math.max(_answerCount, 1);
+      _answerLate = false;
+    });
+    unawaited(HapticFeedback.lightImpact());
+    try {
+      channel.sink.add(
+        jsonEncode(<String, dynamic>{'type': 'answer', 'choices': picks}),
       );
     } catch (_) {
       setState(() => _choice = null);
@@ -638,11 +889,23 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
       );
       if (!mounted) return;
       if (shareResult.status == ShareResultStatus.unavailable) {
-        _showSnack('分享面板暂时用不了，请稍后再试');
+        _showSnack(
+          tr(
+            '分享面板暂时用不了，请稍后再试',
+            'Sharing is unavailable right now. Try again later.',
+          ),
+        );
       }
     } catch (error) {
       debugPrint('game result share failed: $error');
-      if (mounted) _showSnack('战绩图片生成失败，请再试一次');
+      if (mounted) {
+        _showSnack(
+          tr(
+            '战绩图片生成失败，请再试一次',
+            'Could not make the result image. Try again.',
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _sharingResult = false);
     }
@@ -657,7 +920,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         title: Text(_roomTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           IconButton(
-            tooltip: _music.enabled ? tr('关闭配乐') : tr('打开配乐'),
+            tooltip: _music.enabled
+                ? tr('关闭配乐', 'Turn music off')
+                : tr('打开配乐', 'Turn music on'),
             onPressed: _musicLoaded ? _toggleMusic : null,
             icon: AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
@@ -713,7 +978,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
       case _GameStage.lobby:
         return _lobbyView();
       case _GameStage.question:
-        return _questionView();
+        return _choice != null ? _waitingView() : _questionView();
       case _GameStage.reveal:
         return _revealView();
       case _GameStage.finalResult:
@@ -733,7 +998,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
             const _GameLogo(size: 82),
             const SizedBox(height: 22),
             Text(
-              tr('正在加入现场游戏'),
+              tr('正在加入现场游戏', 'Joining the live game'),
               style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
@@ -846,7 +1111,10 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 9),
                 Text(
-                  tr('等主持人开始，题目会自己出现在手机上'),
+                  tr(
+                    '等主持人开始，题目会自己出现在手机上',
+                    'Wait for the host to start. Questions will appear on your phone.',
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -861,7 +1129,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                       child: _LobbyStat(
                         icon: Icons.groups_2_outlined,
                         value: '$_playerCount',
-                        label: tr('玩家'),
+                        label: tr('玩家', 'Players'),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -869,7 +1137,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                       child: _LobbyStat(
                         icon: Icons.quiz_outlined,
                         value: '$_questionCount',
-                        label: tr('题目'),
+                        label: tr('题目', 'Questions'),
                       ),
                     ),
                   ],
@@ -910,7 +1178,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          tr('你的名字'),
+                          tr('你的名字', 'Your name'),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: context.colors.textSecondary,
@@ -938,7 +1206,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                         borderRadius: AppRadius.pill,
                       ),
                       child: Text(
-                        tr('已锁定'),
+                        tr('已锁定', 'Locked'),
                         style: TextStyle(
                           fontSize: 11,
                           color: context.colors.warning,
@@ -963,7 +1231,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
               ),
               const SizedBox(width: 9),
               Text(
-                tr('等主持人开始…'),
+                                  tr('等主持人开始…', 'Waiting for the host…'),
                 style: TextStyle(
                   fontSize: 13,
                   color: context.colors.textSecondary,
@@ -984,6 +1252,8 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         : (_remainingMs / (question.timeLimit * 1000)).clamp(0.0, 1.0);
     final int seconds = (_remainingMs + 999) ~/ 1000;
     final bool urgent = seconds <= 5;
+    final bool isMulti = question.isMulti;
+    final bool isPoll = question.isPoll;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
       children: <Widget>[
@@ -1083,9 +1353,24 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
               text: question.options[index],
               color: _optionColors[index % _optionColors.length],
               icon: _optionIcons[index % _optionIcons.length],
-              selected: _choice == index,
+              selected: isMulti ? _multiPick.contains(index) : _choice == index,
               disabled: _choice != null || !_connected || _remainingMs <= 0,
-              onTap: () => _submitAnswer(index),
+              onTap: () => isMulti ? _toggleMulti(index) : _submitAnswer(index),
+            ),
+          ),
+        if (isMulti && _choice == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 8),
+            child: FilledButton(
+              onPressed: _multiPick.isEmpty || !_connected || _remainingMs <= 0
+                  ? null
+                  : _submitMulti,
+              child: Text(
+                tr(
+                  '提交（已选 ${_multiPick.length} 个）',
+                  'Submit (${_multiPick.length} picked)',
+                ),
+              ),
             ),
           ),
         const SizedBox(height: 7),
@@ -1093,15 +1378,27 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           _AnswerHint(
             icon: Icons.timer_off_outlined,
             color: context.colors.warning,
-            text: tr('这次没赶上，等下一题'),
-          )
-        else if (_choice != null)
-          _AnswerHint(
-            icon: Icons.check_circle_outline,
-            color: context.colors.accent,
             text: tr(
-              '已提交，等其他人 · $_answerCount/$_playerCount',
-              'Submitted · waiting for others · $_answerCount/$_playerCount',
+              '这次没赶上，等下一题',
+              'You missed this one. Wait for the next question.',
+            ),
+          )
+        else if (isMulti)
+          _AnswerHint(
+            icon: Icons.check_box_outlined,
+            color: context.colors.textSecondary,
+            text: tr(
+              '可以选多个，全对才得分。选完点提交。',
+              'You can pick more than one. All correct scores. Tap submit.',
+            ),
+          )
+        else if (isPoll)
+          _AnswerHint(
+            icon: Icons.how_to_vote_outlined,
+            color: context.colors.textSecondary,
+            text: tr(
+              '投票没有对错，选一个就行。',
+              'A poll has no right answer. Pick one.',
             ),
           )
         else
@@ -1120,31 +1417,46 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
   Widget _revealView() {
     final GameReveal? reveal = _reveal;
     if (reveal == null) return _connectingView();
-    final bool? correct = reveal.unanswered ? null : reveal.correct;
-    final Color statusColor = correct == true
+    final bool isPoll = reveal.isPoll;
+    final bool isMulti = reveal.isMulti;
+    final bool? correct = reveal.unanswered || isPoll ? null : reveal.correct;
+    final Color statusColor = isPoll
+        ? context.colors.info
+        : correct == true
         ? context.colors.success
         : correct == false
         ? context.colors.danger
         : context.colors.textSecondary;
-    final IconData statusIcon = correct == true
+    final IconData statusIcon = isPoll
+        ? Icons.how_to_vote_outlined
+        : correct == true
         ? Icons.check_circle
         : correct == false
         ? Icons.cancel
         : Icons.remove_circle_outline;
-    final String statusText = correct == true
-        ? tr('答对了')
+    final String statusText = isPoll
+        ? tr('投票已记录', 'Vote recorded')
+        : correct == true
+        ? (isMulti ? tr('全对', 'All correct') : tr('答对了', 'Correct'))
         : correct == false
-        ? tr('答错了')
-        : tr('这题没作答');
+        ? (isMulti ? tr('没全对', 'Not all correct') : tr('答错了', 'Wrong'))
+        : tr('这题没作答', 'No answer');
     final GameQuestion? question = _question;
-    final String? correctAnswer =
-        question != null &&
-            reveal.correctIndex >= 0 &&
-            reveal.correctIndex < question.options.length
-        ? question.options[reveal.correctIndex]
-        : reveal.correctIndex >= 0 && reveal.correctIndex < 4
-        ? String.fromCharCode(65 + reveal.correctIndex)
-        : null;
+    final List<int> keyIndexes = reveal.correctIndices.isNotEmpty
+        ? reveal.correctIndices
+        : (reveal.correctIndex >= 0
+              ? <int>[reveal.correctIndex]
+              : const <int>[]);
+    String correctAnswerText = '';
+    if (!isPoll && question != null) {
+      correctAnswerText = keyIndexes
+          .where((int index) => index >= 0 && index < question.options.length)
+          .map((int index) => question.options[index])
+          .join('、');
+    }
+    final String? correctAnswer = correctAnswerText.isEmpty
+        ? null
+        : correctAnswerText;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
       children: <Widget>[
@@ -1190,36 +1502,38 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _ResultStat(
-                label: tr('本题得分'),
-                value: '+${reveal.points}',
-                color: reveal.correct
-                    ? context.colors.accent
-                    : context.colors.textSecondary,
+        if (!isPoll) ...<Widget>[
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _ResultStat(
+                  label: tr('本题得分', 'Question score'),
+                  value: '+${reveal.points}',
+                  color: reveal.correct
+                      ? context.colors.accent
+                      : context.colors.textSecondary,
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _ResultStat(
-                label: tr('总分'),
-                value: '${reveal.score}',
-                color: context.colors.textPrimary,
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ResultStat(
+                  label: tr('总分', 'Total score'),
+                  value: '${reveal.score}',
+                  color: context.colors.textPrimary,
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _ResultStat(
-                label: tr('当前名次'),
-                value: gameRankLabel(reveal.rank),
-                color: context.colors.info,
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ResultStat(
+                  label: tr('当前名次', 'Current rank'),
+                  value: gameRankLabel(reveal.rank),
+                  color: context.colors.info,
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
         const SizedBox(height: 22),
         if (question != null)
           Text(
@@ -1232,10 +1546,15 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           ),
         const SizedBox(height: 10),
         Text(
-          tr(
-            '${reveal.answerCount} / ${reveal.playerCount} 人作答 · 等主持人下一题',
-            '${reveal.answerCount} / ${reveal.playerCount} answered · waiting for host',
-          ),
+          isPoll
+              ? tr(
+                  '${reveal.answerCount} / ${reveal.playerCount} 人已投 · 等主持人下一题',
+                  '${reveal.answerCount} / ${reveal.playerCount} voted · waiting for host',
+                )
+              : tr(
+                  '${reveal.answerCount} / ${reveal.playerCount} 人作答 · 等主持人下一题',
+                  '${reveal.answerCount} / ${reveal.playerCount} answered · waiting for host',
+                ),
           style: TextStyle(
             fontSize: 12.5,
             height: 1.55,
@@ -1266,7 +1585,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 const Center(child: _GameLogo(size: 54)),
                 const SizedBox(height: 10),
                 Text(
-                  tr('本场结束'),
+                  tr('本场结束', 'Game over'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -1299,7 +1618,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                   child: Column(
                     children: <Widget>[
                       Text(
-                        tr('你的成绩'),
+                        tr('你的成绩', 'Your result'),
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.white.withValues(alpha: 0.7),
@@ -1316,7 +1635,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                         ),
                       ),
                       Text(
-                        tr('总分'),
+                        tr('总分', 'Total score'),
                         style: TextStyle(
                           fontSize: 11,
                           color: Colors.white.withValues(alpha: 0.62),
@@ -1329,7 +1648,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                             child: _LobbyStat(
                               icon: Icons.emoji_events_outlined,
                               value: gameRankLabel(result.rank),
-                              label: tr('名次'),
+                              label: tr('名次', 'Rank'),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -1338,7 +1657,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                               icon: Icons.check_circle_outline,
                               value:
                                   '${result.correctCount}/${result.totalQuestions}',
-                              label: tr('答对'),
+                              label: tr('答对', 'Correct'),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -1346,7 +1665,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                             child: _LobbyStat(
                               icon: Icons.people_outline,
                               value: '${result.totalPlayers}',
-                              label: tr('玩家'),
+                              label: tr('玩家', 'Players'),
                             ),
                           ),
                         ],
@@ -1357,7 +1676,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 if (podium.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 25),
                   Text(
-                    tr('前三名'),
+                    tr('前三名', 'Top 3'),
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -1368,7 +1687,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 ],
                 const SizedBox(height: 18),
                 Text(
-                  '青椒味 · QJW',
+                  tr('青椒味 · QJW', 'QJW'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 11,
@@ -1392,7 +1711,11 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.ios_share_rounded),
-            label: Text(_sharingResult ? tr('正在生成战绩图片…') : tr('分享战绩')),
+            label: Text(
+              _sharingResult
+                  ? tr('正在生成战绩图片…', 'Making result image…')
+                  : tr('分享战绩', 'Share result'),
+            ),
             style: FilledButton.styleFrom(
               backgroundColor: context.colors.accent,
               foregroundColor: context.colors.onAccent,
@@ -1431,7 +1754,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
             const SizedBox(height: 22),
             FilledButton.tonal(
               onPressed: () => Navigator.of(context).maybePop(),
-              child: Text(tr('回到课堂')),
+              child: Text(tr('回到课堂', 'Back to class')),
             ),
           ],
         ),
@@ -1569,7 +1892,11 @@ class _MusicPill extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      ready ? (enabled ? tr('配乐已开') : tr('打开配乐')) : tr('准备配乐…'),
+                      ready
+                          ? (enabled
+                                ? tr('配乐已开', 'Music on')
+                                : tr('打开配乐', 'Turn music on'))
+                          : tr('准备配乐…', 'Preparing music…'),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -1579,10 +1906,19 @@ class _MusicPill extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       !ready
-                          ? tr('稍等一下，正在准备音频')
+                          ? tr(
+                              '稍等一下，正在准备音频',
+                              'One moment. Preparing audio.',
+                            )
                           : enabled
-                          ? tr('点此关闭，等待时也有点气氛')
-                          : tr('等开场时来点轻音乐，想听再开'),
+                          ? tr(
+                              '点此关闭，等待时也有点气氛',
+                              'Tap to turn off. Music plays while you wait.',
+                            )
+                          : tr(
+                              '等开场时来点轻音乐，想听再开',
+                              'Play light music before the start. Turn it on if you like.',
+                            ),
                       style: TextStyle(
                         fontSize: 11,
                         height: 1.4,
@@ -1613,7 +1949,9 @@ class _ConnectionDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: connected ? tr('已连接') : tr('正在连接'),
+      message: connected
+          ? tr('已连接', 'Connected')
+          : tr('正在连接', 'Connecting'),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -1627,7 +1965,7 @@ class _ConnectionDot extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Text(
-            connected ? tr('在线') : tr('重连'),
+            connected ? tr('在线', 'Online') : tr('重连', 'Reconnect'),
             style: TextStyle(
               fontSize: 11,
               color: connected
@@ -1672,7 +2010,12 @@ class _ReconnectBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              tr(message.isEmpty ? '连接断开了，正在自动重连…' : message),
+              message.isEmpty
+                  ? tr(
+                      '连接断开了，正在自动重连…',
+                      'Connection lost. Reconnecting automatically…',
+                    )
+                  : tr(message),
               style: TextStyle(fontSize: 12, color: context.colors.warning),
             ),
           ),

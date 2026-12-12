@@ -249,7 +249,7 @@ class _TicketPageState extends State<TicketPage> {
             child: Row(
               children: <Widget>[
                 Text(
-                  '青椒味 · QJW',
+                  tr('青椒味 · QJW', 'QJW'),
                   style: TextStyle(
                     fontSize: 11.5,
                     letterSpacing: 1.6,

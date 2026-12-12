@@ -293,7 +293,7 @@ class XiaoqingVoice extends ChangeNotifier {
       );
     } catch (error) {
       debugPrint('xiaoqing voice playback failed: $error');
-      lastError = '播放：$error';
+      lastError = tr('播放：$error', 'Playback: $error');
       errorTick += 1;
       notifyListeners();
     } finally {

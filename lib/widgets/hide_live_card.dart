@@ -19,7 +19,9 @@ class HideLiveCard extends StatelessWidget {
         : !hide.joinable
         ? tr('已满')
         : tr('加入');
-    final String mode = hide.convert ? tr('被抓后变抓捕者') : tr('被抓后出局观战');
+    final String mode = hide.convert
+        ? tr('被抓后变抓捕者', 'You become a catcher when caught')
+        : tr('被抓后出局观战', 'You watch after being caught');
     return Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 8),
       child: Material(
@@ -102,7 +104,7 @@ class HideLiveCard extends StatelessWidget {
                                 Flexible(
                                   child: Text(
                                     hide.title.trim().isEmpty
-                                        ? tr('城市捉迷藏')
+                                        ? tr('城市捉迷藏', 'Hide & Seek')
                                         : hide.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,

@@ -1111,7 +1111,9 @@ class _HeroSlideViewState extends State<_HeroSlideView> {
                       icon: _muted
                           ? Icons.volume_off_rounded
                           : Icons.volume_up_rounded,
-                      tooltip: tr(_muted ? '取消静音' : '静音'),
+                      tooltip: _muted
+                          ? tr('取消静音', 'Unmute')
+                          : tr('静音', 'Mute'),
                       onPressed: _toggleMute,
                     ),
                   if (slide.linkUrl != null) ...<Widget>[

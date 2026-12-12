@@ -823,10 +823,10 @@ String genderLabel(String? value) {
   switch (text.toLowerCase()) {
     case 'brother':
     case 'male':
-      return tr('弟兄');
+      return tr('弟兄', 'Brother');
     case 'sister':
     case 'female':
-      return tr('姊妹');
+      return tr('姊妹', 'Sister');
   }
   return text;
 }
@@ -1226,6 +1226,8 @@ class ClassEventSummary {
     this.fee,
     this.contact,
     this.signupDeadline,
+    this.signupOpensAt,
+    this.signupNotOpenYet = false,
     this.publishedAt,
     this.capacity = 0,
     this.goingPeople = 0,
@@ -1261,6 +1263,8 @@ class ClassEventSummary {
         fee: _text(json['fee']),
         contact: _text(json['contact']),
         signupDeadline: _date(json['signupDeadline']),
+        signupOpensAt: _date(json['signupOpensAt']),
+        signupNotOpenYet: json['signupNotOpenYet'] == true,
         publishedAt: _date(json['publishedAt']),
         capacity: _int(json['capacity']),
         goingPeople: _int(json['goingPeople']),
@@ -1296,6 +1300,12 @@ class ClassEventSummary {
   final String? fee;
   final String? contact;
   final DateTime? signupDeadline;
+
+  /// 报名开放时间；留空表示发布后立即可以报名。
+  final DateTime? signupOpensAt;
+
+  /// 服务端判断的「还没到开放时间」；不要用手机时间自己算。
+  final bool signupNotOpenYet;
   final DateTime? publishedAt;
   final int capacity;
   final int goingPeople;
@@ -1358,6 +1368,7 @@ class ClassEventSummary {
     if (iAmGoing) return tr('已报名');
     if (iAmWaiting) return tr('候补中');
     if (deadlinePassed) return tr('报名已截止');
+    if (signupNotOpenYet) return tr('报名未开放', 'Sign-up not open');
     if (full) return tr('名额已满');
     return tr('可报名');
   }
@@ -1554,6 +1565,8 @@ class ClassEventDetail {
   String? get fee => summary.fee;
   String? get contact => summary.contact;
   DateTime? get signupDeadline => summary.signupDeadline;
+  DateTime? get signupOpensAt => summary.signupOpensAt;
+  bool get signupNotOpenYet => summary.signupNotOpenYet;
   int get capacity => summary.capacity;
   int get goingPeople => summary.goingPeople;
   int get waitlistCount => summary.waitlistCount;
@@ -2020,7 +2033,7 @@ class GameTicket {
     final String? token = _text(json['token']);
     final String? origin = _text(json['gameOrigin']);
     if (token == null || origin == null) {
-      throw const FormatException('游戏票不完整');
+      throw FormatException(tr('游戏票不完整', 'The game ticket is incomplete'));
     }
     final int expiry = _int(json['expiresAt']);
     return GameTicket(
@@ -2083,7 +2096,7 @@ class HideActiveInfo {
   const HideActiveInfo({
     this.active = false,
     this.code = '',
-    this.title = '城市捉迷藏',
+    this.title = '',
     this.mode = 'out',
     this.playerCount = 0,
     this.endsAt = 0,
@@ -2094,7 +2107,7 @@ class HideActiveInfo {
   factory HideActiveInfo.fromJson(Map<String, dynamic> json) => HideActiveInfo(
     active: json['active'] == true,
     code: _text(json['code']) ?? '',
-    title: _text(json['title']) ?? '城市捉迷藏',
+    title: _text(json['title']) ?? '',
     mode: _text(json['mode']) ?? 'out',
     playerCount: _int(json['playerCount']),
     endsAt: _int(json['endsAt']),
@@ -2119,7 +2132,7 @@ class HideActiveInfo {
 /// WebSocket joined 里下发的房间信息。
 class GameRoomInfo {
   const GameRoomInfo({
-    this.title = '现场游戏',
+    this.title = '',
     this.state = 'lobby',
     this.playerCount = 0,
     this.questionCount = 0,
@@ -2127,7 +2140,7 @@ class GameRoomInfo {
   });
 
   factory GameRoomInfo.fromJson(Map<String, dynamic> json) => GameRoomInfo(
-    title: _text(json['title']) ?? '现场游戏',
+    title: _text(json['title']) ?? '',
     state: _text(json['state']) ?? 'lobby',
     playerCount: _int(json['playerCount']),
     questionCount: _int(json['questionCount']),
@@ -2144,14 +2157,14 @@ class GameRoomInfo {
 /// 玩家在大厅收到的一帧。preScene 只用于兼容 joined 后立即下发。
 class GameLobbyInfo {
   const GameLobbyInfo({
-    this.title = '现场游戏',
+    this.title = '',
     this.playerCount = 0,
     this.questionCount = 0,
     this.locked = false,
   });
 
   factory GameLobbyInfo.fromJson(Map<String, dynamic> json) => GameLobbyInfo(
-    title: _text(json['title']) ?? '现场游戏',
+    title: _text(json['title']) ?? '',
     playerCount: _int(json['playerCount']),
     questionCount: _int(json['questionCount']),
     locked: json['locked'] == true,
@@ -2173,7 +2186,9 @@ class GameQuestion {
     required this.options,
     required this.timeLimit,
     required this.remainingMs,
+    this.kind = 'single',
     this.answeredChoice,
+    this.answeredChoices = const <int>[],
   });
 
   factory GameQuestion.fromJson(Map<String, dynamic> json) => GameQuestion(
@@ -2188,9 +2203,15 @@ class GameQuestion {
         .toList(growable: false),
     timeLimit: _int(json['timeLimit']) > 0 ? _int(json['timeLimit']) : 20,
     remainingMs: _int(json['remainingMs']).clamp(0, 60 * 60 * 1000),
+    kind: _text(json['kind']) ?? 'single',
     answeredChoice: json['answeredChoice'] is num
         ? (json['answeredChoice'] as num).toInt()
         : null,
+    answeredChoices:
+        (json['answeredChoices'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<num>()
+            .map((num value) => value.toInt())
+            .toList(growable: false),
   );
 
   final int index;
@@ -2199,7 +2220,12 @@ class GameQuestion {
   final List<String> options;
   final int timeLimit;
   final int remainingMs;
+  final String kind;
   final int? answeredChoice;
+  final List<int> answeredChoices;
+
+  bool get isMulti => kind == 'multi';
+  bool get isPoll => kind == 'poll';
 
   /// 从收到消息起过了 [elapsed] 后的剩余毫秒数，永远不小于 0。
   int remainingMsAt(Duration elapsed) {
@@ -2221,17 +2247,23 @@ class GameQuestion {
 class GameAnswerAck {
   const GameAnswerAck({
     required this.choice,
+    this.choices = const <int>[],
     this.answerCount = 0,
     this.playerCount = 0,
   });
 
   factory GameAnswerAck.fromJson(Map<String, dynamic> json) => GameAnswerAck(
     choice: _int(json['choice']),
+    choices: (json['choices'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<num>()
+        .map((num value) => value.toInt())
+        .toList(growable: false),
     answerCount: _int(json['answerCount']),
     playerCount: _int(json['playerCount']),
   );
 
   final int choice;
+  final List<int> choices;
   final int answerCount;
   final int playerCount;
 }
@@ -2242,6 +2274,9 @@ class GameReveal {
     required this.index,
     required this.total,
     required this.correctIndex,
+    this.kind = 'single',
+    this.correctIndices = const <int>[],
+    this.choices = const <int>[],
     this.choice,
     this.correct = false,
     this.points = 0,
@@ -2255,6 +2290,15 @@ class GameReveal {
     index: _int(json['index']),
     total: _int(json['total']),
     correctIndex: _int(json['correctIndex']),
+    kind: _text(json['kind']) ?? 'single',
+    correctIndices: (json['correctIndices'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<num>()
+        .map((num value) => value.toInt())
+        .toList(growable: false),
+    choices: (json['choices'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<num>()
+        .map((num value) => value.toInt())
+        .toList(growable: false),
     choice: json['choice'] is num ? (json['choice'] as num).toInt() : null,
     correct: json['correct'] == true,
     points: _int(json['points']),
@@ -2267,8 +2311,14 @@ class GameReveal {
   final int index;
   final int total;
   final int correctIndex;
+  final String kind;
+  final List<int> correctIndices;
+  final List<int> choices;
   final int? choice;
   final bool correct;
+
+  bool get isMulti => kind == 'multi';
+  bool get isPoll => kind == 'poll';
   final int points;
   final int score;
   final int rank;
@@ -2287,7 +2337,7 @@ class GamePodiumEntry {
 
   factory GamePodiumEntry.fromJson(Map<String, dynamic> json) =>
       GamePodiumEntry(
-        name: _text(json['name']) ?? '玩家',
+        name: _text(json['name']) ?? tr('玩家', 'Player'),
         score: _int(json['score']),
         rank: _int(json['rank']),
       );
